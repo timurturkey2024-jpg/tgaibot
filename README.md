@@ -1,6 +1,6 @@
 # tgaibot
 
-Telegram-бот на Claude. Работает через long polling (входящие порты и домен не нужны).
+Telegram-бот на DeepSeek. Работает через long polling (входящие порты и домен не нужны).
 
 ## Деплой на VPS
 ```bash
