@@ -1,0 +1,7 @@
+services:
+  bot:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    # Если на VPS VPN и он ломает Docker-сеть, раскомментируй:
+    # network_mode: host
