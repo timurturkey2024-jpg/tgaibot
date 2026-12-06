@@ -3,6 +3,7 @@ import html
 import os
 import sqlite3
 import time
+from datetime import datetime, timedelta, timezone
 from collections import defaultdict, deque
 
 from aiogram import Bot, F
@@ -22,6 +23,8 @@ BIZ_PROMPT = (
     f"договорённости) — ответь ровно: {HUMAN}. "
     "Если клиент прямо спросит, с кем он общается, честно скажи, что это ИИ-ассистент владельца.\n\n"
 )
+LOG_DAYS = int(os.getenv("LOG_DAYS", "30"))            # сколько дней хранить журнал
+TZ = timezone(timedelta(hours=int(os.getenv("UTC_OFFSET", "3"))))  # для времени в сводках
 TAKEOVER_SEC = 3600       # после ручного ответа владельца бот молчит в этом чате
 MAX_REPLIES_PER_HOUR = 15
 
@@ -36,6 +39,9 @@ CREATE TABLE IF NOT EXISTS biz_settings(user_id INTEGER PRIMARY KEY, mode TEXT N
 CREATE TABLE IF NOT EXISTS biz_drafts(id INTEGER PRIMARY KEY AUTOINCREMENT, conn_id TEXT, chat_id INTEGER,
                                       text TEXT, owner_chat_id INTEGER, owner_msg_id INTEGER);
 CREATE TABLE IF NOT EXISTS biz_takeover(chat_id INTEGER PRIMARY KEY, ts REAL);
+CREATE TABLE IF NOT EXISTS biz_log(id INTEGER PRIMARY KEY AUTOINCREMENT, owner_id INTEGER, chat_id INTEGER, chat_name TEXT,
+                                   sender TEXT, from_owner INTEGER, text TEXT, ts REAL, msg_id INTEGER, deleted INTEGER DEFAULT 0,
+                                   UNIQUE(chat_id, msg_id));
 """)
 _db.commit()
 
@@ -77,6 +83,57 @@ async def get_conn(bot: Bot, conn_id: str):
     return dict(zip(("user_id", "user_chat_id", "enabled", "can_reply"), r)) if r else None
 
 
+# ---------- журнал переписок ----------
+def content_of(msg: Message):
+    text = msg.text or msg.caption
+    kind = ("фото" if msg.photo else "голосовое" if msg.voice else "видео" if (msg.video or msg.video_note)
+            else "файл" if msg.document else "стикер" if msg.sticker else "аудио" if msg.audio else None)
+    if kind:
+        return f"[{kind}] {text}" if text else f"[{kind}]"
+    return text
+
+
+def log_message(owner: int, chat_id: int, chat_name: str, sender: str, from_owner: bool, text: str, msg_id: int):
+    if not text:
+        return
+    _db.execute("INSERT OR IGNORE INTO biz_log(owner_id, chat_id, chat_name, sender, from_owner, text, ts, msg_id) "
+                "VALUES(?,?,?,?,?,?,?,?)", (owner, chat_id, chat_name, sender, int(from_owner), text, time.time(), msg_id))
+    _db.execute("DELETE FROM biz_log WHERE ts < ?", (time.time() - LOG_DAYS * 86400,))  # срок хранения
+    _db.commit()
+
+
+def _fmt(ts: float) -> str:
+    return datetime.fromtimestamp(ts, TZ).strftime("%d.%m %H:%M")
+
+
+def journal_text(owner_id: int, days: int = 7, max_chars: int = 14000) -> str:
+    """Журнал для режима «Входящие»: сообщения по людям с временем (самые свежие, в пределах лимита)."""
+    now = time.time()
+    rows = _db.execute("SELECT chat_id, chat_name, sender, from_owner, text, ts, deleted FROM biz_log "
+                       "WHERE owner_id=? AND ts>? ORDER BY ts DESC LIMIT 800", (owner_id, now - days * 86400)).fetchall()
+    if not rows:
+        return "Журнал пуст: после подключения бота сообщений ещё не было (журнал ведётся только с момента подключения)."
+    first = _db.execute("SELECT MIN(ts) FROM biz_log WHERE owner_id=?", (owner_id,)).fetchone()[0]
+    picked, size = [], 0
+    for r in rows:
+        n = len(r[4]) + 40
+        if size + n > max_chars:
+            break
+        picked.append(r)
+        size += n
+    groups: dict = {}
+    for chat_id, name, sender, from_owner, text, ts, deleted in reversed(picked):
+        who = "Вы" if from_owner else sender
+        groups.setdefault((chat_id, name), []).append(f"[{_fmt(ts)}] {who}: {text}{' (удалено)' if deleted else ''}")
+    out = [f"Сейчас: {_fmt(now)}. Журнал ведётся с {_fmt(first)}. Показаны последние сообщения за {days} дн."]
+    for (chat_id, name), lines in groups.items():
+        out.append(f"\n### {name}\n" + "\n".join(lines))
+    return "\n".join(out)
+
+
+core.JOURNAL = journal_text
+
+
 # ---------- вспомогательное ----------
 def hist_key(chat_id: int) -> int:
     return chat_id + 10**15                # чтобы не пересекаться с обычными диалогами с ботом
@@ -116,6 +173,9 @@ async def send_to_client(bot: Bot, conn_id: str, chat_id: int, text: str):
     if len(sent_ids) > 5000:
         sent_ids.clear()
     await remember(chat_id, "assistant", text)
+    row = _db.execute("SELECT user_id FROM biz_conn WHERE conn_id=?", (conn_id,)).fetchone()
+    if row:
+        log_message(row[0], chat_id, "", "Вы", True, text, m.message_id)
 
 
 # ---------- события Telegram ----------
@@ -135,13 +195,19 @@ async def on_connection(bc: BusinessConnection, bot: Bot):
 @dp.business_message()
 async def on_business_message(msg: Message, bot: Bot):
     conn = await get_conn(bot, msg.business_connection_id)
-    if not conn or not conn["enabled"] or not conn["can_reply"]:
+    if not conn or not conn["enabled"]:
         return
     owner = conn["user_id"]
     if ALLOWED_CHECK and owner not in ALLOWED_CHECK:
         return
     text = msg.text or msg.caption
-    if msg.from_user and msg.from_user.id == owner:          # написал сам владелец
+    from_owner = bool(msg.from_user and msg.from_user.id == owner)
+    chat_name = msg.chat.full_name or msg.chat.username or str(msg.chat.id)
+    sender = "Вы" if from_owner else (msg.from_user.full_name if msg.from_user else chat_name)
+    log_message(owner, msg.chat.id, chat_name, sender, from_owner, content_of(msg), msg.message_id)
+    if not conn["can_reply"]:
+        return                                               # право отвечать не выдано — только журнал
+    if from_owner:                                           # написал сам владелец
         if (msg.chat.id, msg.message_id) in sent_ids:
             return
         _db.execute("INSERT OR REPLACE INTO biz_takeover VALUES(?,?)", (msg.chat.id, time.time()))
@@ -295,3 +361,26 @@ async def cmd_persona(msg: Message, command: CommandObject):
                                 "Изменить: <code>/persona ваш текст</code>")
     set_setting(msg.from_user.id, "persona", "" if arg == "-" else arg[:2000])
     await msg.answer("Сведения очищены." if arg == "-" else "✅ Сохранено. Бот будет опираться на это в ответах клиентам.")
+
+
+@dp.edited_business_message()
+async def on_edited(msg: Message, bot: Bot):
+    new = content_of(msg)
+    if new:
+        _db.execute("UPDATE biz_log SET text=? WHERE chat_id=? AND msg_id=?", (new + " (изменено)", msg.chat.id, msg.message_id))
+        _db.commit()
+
+
+@dp.deleted_business_messages()
+async def on_deleted(ev, bot: Bot):
+    for mid in ev.message_ids:
+        _db.execute("UPDATE biz_log SET deleted=1 WHERE chat_id=? AND msg_id=?", (ev.chat.id, mid))
+    _db.commit()
+
+
+@dp.message(Command("clearlog"))
+async def cmd_clearlog(msg: Message):
+    if allowed(msg.from_user):
+        n = _db.execute("DELETE FROM biz_log WHERE owner_id=?", (msg.from_user.id,)).rowcount
+        _db.commit()
+        await msg.answer(f"🗑 Журнал очищен ({n} сообщений).")
