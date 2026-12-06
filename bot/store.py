@@ -1,6 +1,9 @@
 """Состояние чатов. Память (VPS/локально) или Upstash Redis (Vercel)."""
+import asyncio
 import json
+import logging
 import os
+import sqlite3
 
 import aiohttp
 
@@ -24,6 +27,26 @@ class Store:
     def __init__(self):
         self._mem: dict[int, str] = {}
         self._seen: set[int] = set()
+        self._db = None
+        if not URL:  # локально/на VPS: файл SQLite (в Docker лежит в томе ./data)
+            try:
+                path = os.getenv("DB_PATH", "data/bot.db")
+                os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+                self._db = sqlite3.connect(path, check_same_thread=False)
+                self._db.execute("CREATE TABLE IF NOT EXISTS chats (chat_id INTEGER PRIMARY KEY, data TEXT NOT NULL)")
+                self._db.commit()
+            except Exception:
+                logging.getLogger("tgaibot").exception("SQLite недоступен, использую память")
+                self._db = None
+
+    def _sql_get(self, chat_id):
+        row = self._db.execute("SELECT data FROM chats WHERE chat_id=?", (chat_id,)).fetchone()
+        return row[0] if row else None
+
+    def _sql_set(self, chat_id, raw):
+        self._db.execute("INSERT INTO chats(chat_id, data) VALUES(?, ?) "
+                         "ON CONFLICT(chat_id) DO UPDATE SET data=excluded.data", (chat_id, raw))
+        self._db.commit()
 
     async def _redis(self, *cmd):
         async with aiohttp.ClientSession() as s:
@@ -31,7 +54,12 @@ class Store:
                 return (await r.json()).get("result")
 
     async def get(self, chat_id: int) -> Chat:
-        raw = await self._redis("GET", f"chat:{chat_id}") if URL else self._mem.get(chat_id)
+        if URL:
+            raw = await self._redis("GET", f"chat:{chat_id}")
+        elif self._db:
+            raw = await asyncio.to_thread(self._sql_get, chat_id)
+        else:
+            raw = self._mem.get(chat_id)
         return Chat(**json.loads(raw)) if raw else Chat()
 
     async def save(self, chat_id: int, c: Chat):
@@ -39,6 +67,8 @@ class Store:
         raw = json.dumps({"history": c.history, "mode": c.mode, "think": c.think}, ensure_ascii=False)
         if URL:
             await self._redis("SET", f"chat:{chat_id}", raw, "EX", TTL)
+        elif self._db:
+            await asyncio.to_thread(self._sql_set, chat_id, raw)
         else:
             self._mem[chat_id] = raw
 

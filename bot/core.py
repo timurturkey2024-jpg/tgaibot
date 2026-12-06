@@ -167,10 +167,10 @@ async def on_cb(cb: CallbackQuery):
     if not allowed(cb.from_user) or not cb.message:
         return await cb.answer()
     if cb.data in ("regen", "short", "long"):  # кнопки под ответом
-        await cb.answer()
         c = await store.get(cb.message.chat.id)
         if len(c.history) < 2 or c.history[-1]["role"] != "assistant":
-            return
+            return await cb.answer("Этот диалог уже закрыт — задай вопрос заново.", show_alert=True)
+        await cb.answer()
         c.history.pop()  # убираем старый ответ, генерируем новый
         await store.save(cb.message.chat.id, c)
         try:

@@ -3,5 +3,7 @@ services:
     build: .
     restart: unless-stopped
     env_file: .env
+    volumes:
+      - ./data:/app/data   # SQLite: история диалогов и настройки переживают обновления
     # Если на VPS VPN и он ломает Docker-сеть, раскомментируй:
     # network_mode: host
