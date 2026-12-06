@@ -1,0 +1,12 @@
+[Unit]
+Description=tgaibot auto-deploy (checks GitHub every 20s)
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/bin/bash -c 'while true; do /opt/tgaibot/deploy.sh || true; sleep 20; done'
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
