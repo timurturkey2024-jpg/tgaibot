@@ -1,4 +1,6 @@
 import asyncio
+import base64
+import io
 import json
 import logging
 import os
@@ -140,9 +142,13 @@ async def on_cb(cb: CallbackQuery):
     await cb.answer(note)
 
 
-async def ask(c: Chat, placeholder: Message) -> str:
-    model = MODEL_THINK if c.think else MODEL_FAST
-    messages = [{"role": "system", "content": f"{MODES[c.mode][2]} {BASE}"}, *c.history]
+async def ask(c: Chat, placeholder: Message, last=None, model=None) -> str:
+    """last — мультимодальная версия последнего сообщения (с картинкой); в истории хранится только текст."""
+    model = model or (MODEL_THINK if c.think else MODEL_FAST)
+    history = list(c.history)
+    if last is not None:
+        history[-1] = last
+    messages = [{"role": "system", "content": f"{MODES[c.mode][2]} {BASE}"}, *history]
     stream = await llm.chat.completions.create(model=model, messages=messages, stream=True, max_tokens=4000)
     text, last = "", 0.0
     async for chunk in stream:
@@ -169,13 +175,33 @@ async def chat(msg: Message):
             line = '\n\n<code>EMOJI_IDS={"spark":"%s","think":"%s","ok":"%s"}</code>' % tuple(ids)
         await msg.answer("ID: " + ", ".join(f"<code>{i}</code>" for i in ids) + line)
         return
+    await respond(msg, msg.text)
+
+
+@dp.message(F.photo)
+async def photo(msg: Message):
+    if not allowed(msg.from_user):
+        return
+    buf = io.BytesIO()
+    await msg.bot.download(msg.photo[-1], destination=buf)  # самое крупное превью
+    b64 = base64.b64encode(buf.getvalue()).decode()
+    caption = (msg.caption or "").strip() or "Опиши, что на изображении."
+    content = [
+        {"type": "text", "text": caption},
+        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}},
+    ]
+    # картинки понимает только быстрая модель; в историю кладём текстовую пометку
+    await respond(msg, f"[фото] {caption}", last={"role": "user", "content": content}, model=MODEL_FAST)
+
+
+async def respond(msg: Message, user_text: str, last=None, model=None):
     c = await store.get(msg.chat.id)
-    c.history.append({"role": "user", "content": msg.text})
+    c.history.append({"role": "user", "content": user_text})
     while c.history and c.history[0]["role"] != "user":
         c.history.pop(0)
-    placeholder = await msg.answer(f"{em('think', '🧠')} Думаю…" if c.think else "▌")
+    placeholder = await msg.answer(f"{em('think', '🧠')} Думаю…" if c.think and last is None else "▌")
     try:
-        text = await ask(c, placeholder)
+        text = await ask(c, placeholder, last, model)
         if not text:
             raise RuntimeError("empty answer")
     except Exception:
