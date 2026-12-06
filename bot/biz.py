@@ -132,6 +132,7 @@ def journal_text(owner_id: int, days: int = 7, max_chars: int = 14000) -> str:
 
 
 core.JOURNAL = journal_text
+core.BIZ_SETTINGS = lambda msg: show_settings(msg)
 
 
 # ---------- вспомогательное ----------
@@ -308,7 +309,7 @@ core.HOOKS.append(draft_reply_hook)
 
 
 # ---------- настройки для владельца ----------
-def settings_view(user_id: int):
+def settings_view(user_id: int, link: bool = True):
     mode, persona = get_settings(user_id)
     n = _db.execute("SELECT COUNT(*) FROM biz_conn WHERE user_id=? AND enabled=1", (user_id,)).fetchone()[0]
     text = (
@@ -321,19 +322,30 @@ def settings_view(user_id: int):
     )
     if not n:
         text += ("\n\n<b>Как подключить:</b> Настройки Telegram → Telegram для бизнеса → Чат-боты → выберите этого бота "
-                 "и дайте право отвечать на сообщения. (В @BotFather у бота должен быть включён Business Mode.)")
-    kb = InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text=("✅ " if mode == k else "") + t, callback_data=f"bm:{k}")
-        for k, t in MODE_TITLES.items()
-    ]])
-    return text, kb
+                 "и дайте право отвечать на сообщения. (Business Mode бот включает сам.)")
+    rows = [[InlineKeyboardButton(text=("✅ " if mode == k else "") + t, callback_data=f"bm:{k}")
+             for k, t in MODE_TITLES.items()]]
+    if not n and link:  # открывает настройки Telegram; точный путь к разделу Business у Telegram не документирован
+        rows.insert(0, [InlineKeyboardButton(text="🔗 Подключить к аккаунту", url="tg://settings/business")])
+    return text, InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+async def show_settings(msg: Message):
+    """Если Telegram отвергнет кнопку-ссылку — показываем настройки без неё."""
+    for link in (True, False):
+        text, kb = settings_view(msg.from_user.id, link)
+        try:
+            return await msg.answer(text, reply_markup=kb)
+        except Exception as e:
+            if not link:
+                raise
+            log.warning("кнопка подключения отклонена: %s", e)
 
 
 @dp.message(Command("business"))
 async def cmd_business(msg: Message):
     if allowed(msg.from_user):
-        text, kb = settings_view(msg.from_user.id)
-        await msg.answer(text, reply_markup=kb)
+        await show_settings(msg)
 
 
 @dp.callback_query(F.data.startswith("bm:"))
@@ -343,11 +355,13 @@ async def on_mode(cb: CallbackQuery):
     mode = cb.data[3:]
     if mode in MODE_TITLES:
         set_setting(cb.from_user.id, "mode", mode)
-    text, kb = settings_view(cb.from_user.id)
-    try:
-        await cb.message.edit_text(text, reply_markup=kb)
-    except Exception:
-        pass
+    for link in (True, False):
+        text, kb = settings_view(cb.from_user.id, link)
+        try:
+            await cb.message.edit_text(text, reply_markup=kb)
+            break
+        except Exception:
+            pass
     await cb.answer("Авто: бот будет отвечать от вашего имени" if mode == "auto" else MODE_TITLES.get(mode, ""))
 
 

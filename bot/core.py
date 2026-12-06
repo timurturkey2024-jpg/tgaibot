@@ -10,7 +10,7 @@ import time
 
 from aiogram import Dispatcher, F
 from aiogram.exceptions import TelegramBadRequest
-from aiogram.filters import Command
+from aiogram.filters import Command, CommandObject
 from aiogram.types import (CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, KeyboardButton,
                            Message, ReplyKeyboardMarkup)
 from openai import AsyncOpenAI
@@ -92,6 +92,7 @@ def em(name: str, fallback: str) -> str:
 
 dp = Dispatcher()
 JOURNAL = None  # функция журнала переписок (подключает biz.py)
+BIZ_SETTINGS = None  # показать настройки Business (подключает biz.py)
 HOOKS: list = []  # перехватчики сообщений (Business: ответ владельца на черновик)
 
 
@@ -154,8 +155,10 @@ async def show_menu(target, c: Chat, edit: bool = False):
 
 
 @dp.message(Command("start", "menu"))
-async def start(msg: Message):
+async def start(msg: Message, command: CommandObject):
     if allowed(msg.from_user):
+        if command.args and command.args.startswith("bizChat") and BIZ_SETTINGS:  # «Управление ботом» из чата
+            return await BIZ_SETTINGS(msg)
         c = await store.get(msg.chat.id)
         await send_panel(msg, c, "Готов! Меню всегда внизу ↓")
         await show_menu(msg, c)
