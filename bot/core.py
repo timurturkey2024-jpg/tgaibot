@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import random
+import re
 import time
 
 from aiogram import Dispatcher, F
@@ -37,7 +38,10 @@ BASE = (
     "без пересказа вопроса. Подробно — только если просят. Оформление для Telegram: **жирным** выделяй "
     "главное, списки через «- », главную мысль или определение оформляй цитатой (строка с «> »), "
     "подсказки и ответ-сюрприз прячь в ||спойлер||, код — в `коде` и блоках ```. "
-    "Без заголовков #, без таблиц, без лишних эмодзи."
+    "Без заголовков #, без таблиц, без обычных эмодзи. Изредка (не больше одной на ответ, только если "
+    "уместно) начни блок с маркера-иконки: [[code]] код, [[doc]] документы и тексты, [[math]] расчёты, "
+    "[[pen]] правки и письмо, [[lock]] безопасность, [[branch]] варианты или процесс, [[tag]] цены, "
+    "[[no]] ошибка или нельзя, [[image]] изображения, [[chat]] общение."
 )
 MODES = {  # ключ: (обычный эмодзи, название, промпт)
     "all": ("💬", "Универсал", "Ты умный помощник на все случаи жизни."),
@@ -52,6 +56,28 @@ ICON = {
     "write": "5233355733927505888", "tr": "5235567148163706664",
     "deep": "5235805192431119764", "new": "5235926198839716431",
 }
+
+
+# Маркеры [[имя]] в ответе модели -> премиум-эмодзи из набора владельца
+TEXT_ICONS = {
+    "code": ("5233338399439498024", "💻"), "doc": ("5235567148163706664", "📄"),
+    "math": ("5233387366361641108", "🧮"), "pen": ("5233355733927505888", "✍️"),
+    "lock": ("5233310327533256526", "🔒"), "branch": ("5235516076707588278", "🔀"),
+    "tag": ("5235981036982152735", "🏷"), "no": ("5233723735315364370", "❌"),
+    "image": ("5233608501342810840", "🖼"), "chat": ("5235560143072050236", "💬"),
+}
+
+
+def render(text: str) -> str:
+    """Markdown -> Telegram HTML + премиум-иконки вместо маркеров."""
+    text = re.sub(r"\[\[[a-z]*$", "", text)  # недопечатанный маркер при стриминге не показываем
+    html_ = md_to_html(text)
+    return re.sub(
+        r"\[\[([a-z]+)\]\]",
+        lambda m: f'<tg-emoji emoji-id="{TEXT_ICONS[m.group(1)][0]}">{TEXT_ICONS[m.group(1)][1]}</tg-emoji>'
+        if m.group(1) in TEXT_ICONS else "",
+        html_,
+    )
 
 
 def em(name: str, fallback: str) -> str:
@@ -71,6 +97,14 @@ def _btn(text, data, emoji, icon_id, icons, selected=False):
         return InlineKeyboardButton(text=text, callback_data=data, icon_custom_emoji_id=icon_id,
                                     style="primary" if selected else None)
     return InlineKeyboardButton(text=f"{'✅ ' if selected else ''}{emoji} {text}", callback_data=data)
+
+
+def actions(icons: bool) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        _btn("Заново", "regen", "🔄", ICON["new"], icons),
+        _btn("Короче", "short", "✂️", ICON["write"], icons),
+        _btn("Подробнее", "long", "📖", ICON["tr"], icons),
+    ]])
 
 
 def menu(c: Chat, icons: bool = True) -> InlineKeyboardMarkup:
@@ -132,6 +166,21 @@ async def reset_cmd(msg: Message):
 async def on_cb(cb: CallbackQuery):
     if not allowed(cb.from_user) or not cb.message:
         return await cb.answer()
+    if cb.data in ("regen", "short", "long"):  # кнопки под ответом
+        await cb.answer()
+        c = await store.get(cb.message.chat.id)
+        if len(c.history) < 2 or c.history[-1]["role"] != "assistant":
+            return
+        c.history.pop()  # убираем старый ответ, генерируем новый
+        await store.save(cb.message.chat.id, c)
+        try:
+            await cb.message.edit_reply_markup(reply_markup=None)
+        except TelegramBadRequest:
+            pass
+        hint = {"regen": "", "short": "\n\n(Ответь короче: 1–3 предложения.)",
+                "long": "\n\n(Раскрой подробнее: с примерами и деталями.)"}[cb.data]
+        await respond(cb.message, "", append=False, hint=hint)
+        return
     c = await store.get(cb.message.chat.id)
     d = cb.data or ""
     note = ""
@@ -165,7 +214,7 @@ async def ask(c: Chat, msg: Message, last=None, model=None):
         t[0] = time.monotonic()
         if state["draft"]:  # нативная плавная печать (sendMessageDraft)
             try:
-                return await msg.bot.send_message_draft(chat_id=msg.chat.id, draft_id=draft_id, text=txt if raw else md_to_html(txt))
+                return await msg.bot.send_message_draft(chat_id=msg.chat.id, draft_id=draft_id, text=txt if raw else render(txt))
             except Exception as e:
                 log.warning("sendMessageDraft недоступен, переключаюсь на правки: %s", e)
                 state["draft"] = False
@@ -220,11 +269,14 @@ async def photo(msg: Message):
     await respond(msg, f"[фото] {caption}", last={"role": "user", "content": content}, model=MODEL_FAST)
 
 
-async def respond(msg: Message, user_text: str, last=None, model=None):
+async def respond(msg: Message, user_text: str, last=None, model=None, append: bool = True, hint: str = ""):
     c = await store.get(msg.chat.id)
-    c.history.append({"role": "user", "content": user_text})
+    if append:
+        c.history.append({"role": "user", "content": user_text})
     while c.history and c.history[0]["role"] != "user":
         c.history.pop(0)
+    if hint and last is None:  # «короче» / «подробнее»: подсказка только для этого запроса, в историю не пишем
+        last = {"role": "user", "content": c.history[-1]["content"] + hint}
     placeholder = None
     try:
         text, placeholder = await ask(c, msg, last, model)
@@ -232,7 +284,8 @@ async def respond(msg: Message, user_text: str, last=None, model=None):
             raise RuntimeError("empty answer")
     except Exception:
         log.exception("LLM error")
-        c.history.pop()
+        if append:
+            c.history.pop()
         await store.save(msg.chat.id, c)
         err = "⚠️ Ошибка при обращении к ИИ, попробуй ещё раз."
         await (placeholder.edit_text(err, parse_mode=None) if placeholder else msg.answer(err, parse_mode=None))
@@ -240,11 +293,19 @@ async def respond(msg: Message, user_text: str, last=None, model=None):
     c.history.append({"role": "assistant", "content": text})
     await store.save(msg.chat.id, c)
     parts = split_html_safe(text)
+    with_actions = last is None or bool(hint)  # к ответам по фото кнопки не добавляем: картинка в истории не хранится
     for i, part in enumerate(parts):
         edit = placeholder is not None and i == 0
-        try:
-            await (placeholder.edit_text(md_to_html(part)) if edit else msg.answer(md_to_html(part)))
-        except TelegramBadRequest:  # кривая разметка — отдаём как есть
-            await (placeholder.edit_text(part, parse_mode=None) if edit else msg.answer(part, parse_mode=None))
-
-
+        is_last = i == len(parts) - 1 and with_actions
+        # каскад: HTML+премиум-иконки -> HTML+обычные эмодзи -> простой текст
+        for html_mode, icons in ((True, True), (True, False), (False, False)):
+            try:
+                kw = {"reply_markup": actions(icons)} if is_last else {}
+                body = render(part) if html_mode else part
+                pm = {} if html_mode else {"parse_mode": None}
+                await (placeholder.edit_text(body, **kw, **pm) if edit else msg.answer(body, **kw, **pm))
+                break
+            except TelegramBadRequest as e:
+                if "not modified" in str(e):
+                    break
+                log.warning("отправка (html=%s, icons=%s) не удалась: %s", html_mode, icons, e)
