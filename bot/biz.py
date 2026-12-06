@@ -112,7 +112,12 @@ def journal_text(owner_id: int, days: int = 7, max_chars: int = 14000) -> str:
     rows = _db.execute("SELECT chat_id, chat_name, sender, from_owner, text, ts, deleted FROM biz_log "
                        "WHERE owner_id=? AND ts>? ORDER BY ts DESC LIMIT 800", (owner_id, now - days * 86400)).fetchall()
     if not rows:
-        return "Журнал пуст: после подключения бота сообщений ещё не было (журнал ведётся только с момента подключения)."
+        n = _db.execute("SELECT COUNT(*) FROM biz_conn WHERE user_id=? AND enabled=1", (owner_id,)).fetchone()[0]
+        if not n:
+            return ("Бот НЕ подключён к аккаунту владельца, поэтому доступа к его перепискам нет. Скажи об этом и "
+                    "предложи открыть /business и подключить бота (Настройки Telegram → Telegram для бизнеса → Чат-боты).")
+        return ("Бот подключён, но журнал пока пуст: сообщений после подключения ещё не было. Журнал ведётся только "
+                "с момента подключения, прошлые переписки Telegram ботам не отдаёт. Скажи об этом коротко.")
     first = _db.execute("SELECT MIN(ts) FROM biz_log WHERE owner_id=?", (owner_id,)).fetchone()[0]
     picked, size = [], 0
     for r in rows:

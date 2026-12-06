@@ -94,7 +94,7 @@ dp = Dispatcher()
 JOURNAL = None  # функция журнала переписок (подключает biz.py)
 HAS_JOURNAL = None  # есть ли у владельца подключение и журнал (подключает biz.py)
 BIZ_SETTINGS = None  # показать настройки Business (подключает biz.py)
-INBOX_RE = re.compile(r"(чат|переписк|писал|писала|писали|написал|сообщени|входящ|кто мне|кому я не ответил|что просил|что просила)", re.I)
+INBOX_RE = re.compile(r"(чат|переписк|\bсоо\b|смс|писал|писала|писали|написал|сообщени|входящ|кто мне|кому я не ответил|что просил|что просила|прочита\w*\s+(мои\s+)?(соо|чат|переписк|сообщ))", re.I)
 HOOKS: list = []  # перехватчики сообщений (Business: ответ владельца на черновик)
 
 
@@ -214,7 +214,7 @@ async def ask(c: Chat, msg: Message, last=None, model=None, edit_target=None):
     if last is not None:
         history[-1] = last
     inbox = c.mode == "inbox"
-    if not inbox and JOURNAL and HAS_JOURNAL and HAS_JOURNAL(msg.chat.id):
+    if not inbox and JOURNAL:
         # вопрос про переписки в любом режиме — автоматически отвечаем по журналу
         last_q = str(history[-1]["content"] if not isinstance(history[-1]["content"], list) else "")
         inbox = bool(INBOX_RE.search(last_q))
