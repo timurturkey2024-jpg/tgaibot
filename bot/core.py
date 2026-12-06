@@ -87,6 +87,7 @@ def em(name: str, fallback: str) -> str:
 
 
 dp = Dispatcher()
+HOOKS: list = []  # перехватчики сообщений (Business: ответ владельца на черновик)
 
 
 def allowed(user) -> bool:
@@ -164,7 +165,7 @@ async def reset_cmd(msg: Message):
         await msg.answer(f"{em('ok', '🧹')} Контекст очищен.")
 
 
-@dp.callback_query()
+@dp.callback_query(~F.data.startswith(("bz:", "bm:")))
 async def on_cb(cb: CallbackQuery):
     if not allowed(cb.from_user) or not cb.message:
         return await cb.answer()
@@ -279,6 +280,9 @@ async def on_panel(msg: Message):
 async def chat(msg: Message):
     if not allowed(msg.from_user):
         return
+    for hook in HOOKS:
+        if await hook(msg):
+            return
     ids = [e.custom_emoji_id for e in (msg.entities or []) if e.type == "custom_emoji"]
     if ids:  # служебный режим: показать ID премиум-эмодзи, ИИ не вызываем
         line = ""

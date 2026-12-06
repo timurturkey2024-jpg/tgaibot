@@ -10,6 +10,7 @@ from aiogram.enums import ParseMode
 from aiogram.types import BotCommand
 
 from .core import dp
+from . import biz  # noqa: F401  (регистрирует Business-обработчики)
 
 log = logging.getLogger("tgaibot")
 
