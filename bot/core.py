@@ -30,12 +30,18 @@ for _k in ("spark", "think", "ok"):  # проще для ввода: EMOJI_SPARK
 llm = AsyncOpenAI(api_key=os.environ["DEEPSEEK_API_KEY"], base_url=os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com"))
 
 BASE = "Отвечай на языке пользователя. Структурируй ответ: короткие абзацы, списки, код в блоках ```. Без воды."
-MODES = {
-    "all": ("💬 Универсал", "Ты умный помощник на все случаи жизни."),
-    "code": ("👨‍💻 Код", "Ты сеньор-разработчик. Давай рабочий код, объясняй кратко, указывай на подводные камни."),
-    "study": ("🎓 Учёба", "Ты терпеливый репетитор. Объясняй с нуля, на примерах, проверяй понимание вопросом в конце."),
-    "write": ("✍️ Тексты", "Ты редактор и копирайтер. Пиши живо, без канцелярита, предлагай 2-3 варианта."),
-    "tr": ("🌍 Перевод", "Ты переводчик. Переводи точно и естественно; если язык не указан — RU<->EN. Только перевод, без комментариев."),
+MODES = {  # ключ: (обычный эмодзи, название, промпт)
+    "all": ("💬", "Универсал", "Ты умный помощник на все случаи жизни."),
+    "code": ("👨‍💻", "Код", "Ты сеньор-разработчик. Давай рабочий код, объясняй кратко, указывай на подводные камни."),
+    "study": ("🎓", "Учёба", "Ты терпеливый репетитор. Объясняй с нуля, на примерах, проверяй понимание вопросом в конце."),
+    "write": ("✍️", "Тексты", "Ты редактор и копирайтер. Пиши живо, без канцелярита, предлагай 2-3 варианта."),
+    "tr": ("🌍", "Перевод", "Ты переводчик. Переводи точно и естественно; если язык не указан — RU<->EN. Только перевод, без комментариев."),
+}
+# Премиум-эмодзи для кнопок и меню (набор владельца). Если Telegram их не примет — бот сам вернётся к обычным.
+ICON = {
+    "all": "5235560143072050236", "code": "5233338399439498024", "study": "5233387366361641108",
+    "write": "5233355733927505888", "tr": "5235567148163706664",
+    "deep": "5235805192431119764", "new": "5235926198839716431",
 }
 
 
@@ -51,34 +57,57 @@ def allowed(user) -> bool:
     return not ALLOWED or (user is not None and user.id in ALLOWED)
 
 
-def menu(c: Chat) -> InlineKeyboardMarkup:
+def _btn(text, data, emoji, icon_id, icons, selected=False):
+    if icons:
+        return InlineKeyboardButton(text=text, callback_data=data, icon_custom_emoji_id=icon_id,
+                                    style="primary" if selected else None)
+    return InlineKeyboardButton(text=f"{'✅ ' if selected else ''}{emoji} {text}", callback_data=data)
+
+
+def menu(c: Chat, icons: bool = True) -> InlineKeyboardMarkup:
     rows, row = [], []
-    for k, (title, _) in MODES.items():
-        row.append(InlineKeyboardButton(text=("✅ " if k == c.mode else "") + title, callback_data=f"mode:{k}"))
+    for k, (e, title, _) in MODES.items():
+        row.append(_btn(title, f"mode:{k}", e, ICON[k], icons, k == c.mode))
         if len(row) == 2:
             rows.append(row)
             row = []
     if row:
         rows.append(row)
-    rows.append([InlineKeyboardButton(text=f"🧠 Глубокое мышление: {'вкл' if c.think else 'выкл'}", callback_data="think")])
-    rows.append([InlineKeyboardButton(text="🗑 Новый диалог", callback_data="reset")])
+    rows.append([_btn(f"Глубокое мышление: {'вкл' if c.think else 'выкл'}", "think", "🧠", ICON["deep"], icons, c.think)])
+    rows.append([_btn("Новый диалог", "reset", "🗑", ICON["new"], icons)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def menu_text(c: Chat) -> str:
+def menu_text(c: Chat, icons: bool = True) -> str:
+    e, title, _ = MODES[c.mode]
+    mode = f'<tg-emoji emoji-id="{ICON[c.mode]}">{e}</tg-emoji> {title}' if icons else f"{e} {title}"
     return (
         f"{em('spark', '✨')} <b>{BOT_NAME}</b>\n\n"
         "Пиши вопрос — отвечу. Выбери режим под задачу:\n"
-        f"<blockquote>Режим: {MODES[c.mode][0]}\nГлубокое мышление — для сложных задач: логика, математика, "
+        f"<blockquote>Режим: {mode}\nГлубокое мышление — для сложных задач: логика, математика, "
         "разбор кода. Отвечает дольше, но точнее.</blockquote>"
     )
+
+
+async def show_menu(target, c: Chat, edit: bool = False):
+    """Меню с премиум-иконками; если Telegram их отклонит — с обычными эмодзи."""
+    for icons in (True, False):
+        try:
+            send = target.edit_text if edit else target.answer
+            return await send(menu_text(c, icons), reply_markup=menu(c, icons))
+        except TelegramBadRequest as e:
+            if "not modified" in str(e):
+                return
+            if not icons:
+                raise
+            log.warning("Premium icons rejected, fallback: %s", e)
 
 
 @dp.message(Command("start", "menu"))
 async def start(msg: Message):
     if allowed(msg.from_user):
         c = await store.get(msg.chat.id)
-        await msg.answer(menu_text(c), reply_markup=menu(c))
+        await show_menu(msg, c)
 
 
 @dp.message(Command("reset"))
@@ -99,7 +128,7 @@ async def on_cb(cb: CallbackQuery):
     note = ""
     if d.startswith("mode:") and d[5:] in MODES:
         c.mode = d[5:]
-        note = MODES[c.mode][0]
+        note = MODES[c.mode][1]
     elif d == "think":
         c.think = not c.think
         note = "Глубокое мышление " + ("включено" if c.think else "выключено")
@@ -107,16 +136,13 @@ async def on_cb(cb: CallbackQuery):
         c.history.clear()
         note = "Диалог очищен"
     await store.save(cb.message.chat.id, c)
-    try:
-        await cb.message.edit_text(menu_text(c), reply_markup=menu(c))
-    except TelegramBadRequest:
-        pass  # ничего не изменилось
+    await show_menu(cb.message, c, edit=True)
     await cb.answer(note)
 
 
 async def ask(c: Chat, placeholder: Message) -> str:
     model = MODEL_THINK if c.think else MODEL_FAST
-    messages = [{"role": "system", "content": f"{MODES[c.mode][1]} {BASE}"}, *c.history]
+    messages = [{"role": "system", "content": f"{MODES[c.mode][2]} {BASE}"}, *c.history]
     stream = await llm.chat.completions.create(model=model, messages=messages, stream=True, max_tokens=4000)
     text, last = "", 0.0
     async for chunk in stream:
