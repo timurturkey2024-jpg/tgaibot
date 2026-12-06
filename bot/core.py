@@ -23,6 +23,9 @@ HISTORY_LEN = int(os.getenv("HISTORY_LEN", "20"))
 ALLOWED = {int(x) for x in os.getenv("ALLOWED_USER_IDS", "").split(",") if x.strip()}
 # {"spark": "5368324170671202286", ...} — ID премиум-эмодзи; пусто = обычные эмодзи
 EMOJI_IDS: dict[str, str] = json.loads(os.getenv("EMOJI_IDS", "{}") or "{}")
+for _k in ("spark", "think", "ok"):  # проще для ввода: EMOJI_SPARK=..., EMOJI_THINK=..., EMOJI_OK=...
+    if os.getenv(f"EMOJI_{_k.upper()}"):
+        EMOJI_IDS[_k] = os.environ[f"EMOJI_{_k.upper()}"]
 
 llm = AsyncOpenAI(api_key=os.environ["DEEPSEEK_API_KEY"], base_url=os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com"))
 
