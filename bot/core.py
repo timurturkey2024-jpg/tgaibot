@@ -227,7 +227,7 @@ async def ask(c: Chat, msg: Message, last=None, model=None):
 
     t = [0.0]
     if c.think and last is None:
-        await show(f"{em('think', '🧠')} Думаю…", 0, t, raw=True)
+        await show("<i>Думаю…</i>", 0, t, raw=True)
     stream = await llm.chat.completions.create(model=model, messages=messages, stream=True, max_tokens=1500)
     text = ""
     async for chunk in stream:
