@@ -4,6 +4,7 @@ import io
 import json
 import logging
 import os
+import random
 import time
 
 from aiogram import Dispatcher, F
@@ -31,7 +32,13 @@ for _k in ("spark", "think", "ok"):  # проще для ввода: EMOJI_SPARK
 
 llm = AsyncOpenAI(api_key=os.environ["DEEPSEEK_API_KEY"], base_url=os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com"))
 
-BASE = "Отвечай на языке пользователя. Структурируй ответ: короткие абзацы, списки, код в блоках ```. Без воды."
+BASE = (
+    "Отвечай на языке пользователя. КОРОТКО: обычно 2–6 предложений, без вступлений, без итогов, "
+    "без пересказа вопроса. Подробно — только если просят. Оформление для Telegram: **жирным** выделяй "
+    "главное, списки через «- », главную мысль или определение оформляй цитатой (строка с «> »), "
+    "подсказки и ответ-сюрприз прячь в ||спойлер||, код — в `коде` и блоках ```. "
+    "Без заголовков #, без таблиц, без лишних эмодзи."
+)
 MODES = {  # ключ: (обычный эмодзи, название, промпт)
     "all": ("💬", "Универсал", "Ты умный помощник на все случаи жизни."),
     "code": ("👨‍💻", "Код", "Ты сеньор-разработчик. Давай рабочий код, объясняй кратко, указывай на подводные камни."),
@@ -142,26 +149,45 @@ async def on_cb(cb: CallbackQuery):
     await cb.answer(note)
 
 
-async def ask(c: Chat, placeholder: Message, last=None, model=None) -> str:
-    """last — мультимодальная версия последнего сообщения (с картинкой); в истории хранится только текст."""
+async def ask(c: Chat, msg: Message, last=None, model=None):
+    """Стримит ответ. Возвращает (текст, placeholder|None). last — версия последнего сообщения с картинкой."""
     model = model or (MODEL_THINK if c.think else MODEL_FAST)
     history = list(c.history)
     if last is not None:
         history[-1] = last
     messages = [{"role": "system", "content": f"{MODES[c.mode][2]} {BASE}"}, *history]
-    stream = await llm.chat.completions.create(model=model, messages=messages, stream=True, max_tokens=4000)
-    text, last = "", 0.0
+    draft_id = random.randint(1, 2**31 - 1)
+    state = {"draft": True, "ph": None}
+
+    async def show(txt: str, interval: float, t: list, raw: bool = False):
+        if time.monotonic() - t[0] < (interval if state["draft"] else max(interval, 1.3)):
+            return
+        t[0] = time.monotonic()
+        if state["draft"]:  # нативная плавная печать (sendMessageDraft)
+            try:
+                return await msg.bot.send_message_draft(chat_id=msg.chat.id, draft_id=draft_id, text=txt if raw else md_to_html(txt))
+            except Exception as e:
+                log.warning("sendMessageDraft недоступен, переключаюсь на правки: %s", e)
+                state["draft"] = False
+        if state["ph"] is None:
+            state["ph"] = await msg.answer("▌")
+        try:
+            await (state["ph"].edit_text(txt) if raw else state["ph"].edit_text(txt + " ▌", parse_mode=None))
+        except TelegramBadRequest:
+            pass
+
+    t = [0.0]
+    if c.think and last is None:
+        await show(f"{em('think', '🧠')} Думаю…", 0, t, raw=True)
+    stream = await llm.chat.completions.create(model=model, messages=messages, stream=True, max_tokens=1500)
+    text = ""
     async for chunk in stream:
         if not chunk.choices:
             continue
         text += chunk.choices[0].delta.content or ""
-        if text and time.monotonic() - last > 1.3:  # лимит Telegram на правки
-            last = time.monotonic()
-            try:
-                await placeholder.edit_text(text[-3900:] + " ▌", parse_mode=None)
-            except TelegramBadRequest:
-                pass
-    return text.strip()
+        if text:
+            await show(text[-3900:], 0.45, t)
+    return text.strip(), state["ph"]
 
 
 @dp.message(F.text & ~F.text.startswith("/"))
@@ -199,30 +225,26 @@ async def respond(msg: Message, user_text: str, last=None, model=None):
     c.history.append({"role": "user", "content": user_text})
     while c.history and c.history[0]["role"] != "user":
         c.history.pop(0)
-    placeholder = await msg.answer(f"{em('think', '🧠')} Думаю…" if c.think and last is None else "▌")
+    placeholder = None
     try:
-        text = await ask(c, placeholder, last, model)
+        text, placeholder = await ask(c, msg, last, model)
         if not text:
             raise RuntimeError("empty answer")
     except Exception:
         log.exception("LLM error")
         c.history.pop()
         await store.save(msg.chat.id, c)
-        await placeholder.edit_text("⚠️ Ошибка при обращении к ИИ, попробуй ещё раз.", parse_mode=None)
+        err = "⚠️ Ошибка при обращении к ИИ, попробуй ещё раз."
+        await (placeholder.edit_text(err, parse_mode=None) if placeholder else msg.answer(err, parse_mode=None))
         return
     c.history.append({"role": "assistant", "content": text})
     await store.save(msg.chat.id, c)
     parts = split_html_safe(text)
     for i, part in enumerate(parts):
+        edit = placeholder is not None and i == 0
         try:
-            if i == 0:
-                await placeholder.edit_text(md_to_html(part))
-            else:
-                await msg.answer(md_to_html(part))
+            await (placeholder.edit_text(md_to_html(part)) if edit else msg.answer(md_to_html(part)))
         except TelegramBadRequest:  # кривая разметка — отдаём как есть
-            if i == 0:
-                await placeholder.edit_text(part, parse_mode=None)
-            else:
-                await msg.answer(part, parse_mode=None)
+            await (placeholder.edit_text(part, parse_mode=None) if edit else msg.answer(part, parse_mode=None))
 
 

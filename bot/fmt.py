@@ -23,7 +23,14 @@ def md_to_html(text: str) -> str:
     text = re.sub(r"__(.+?)__", r"<b>\1</b>", text, flags=re.S)
     text = re.sub(r"(?<![\*\w])\*(?!\s)([^*\n]+?)(?<!\s)\*(?![\*\w])", r"<i>\1</i>", text)
     text = re.sub(r"^\s*[-*]\s+", "• ", text, flags=re.M)
-    text = re.sub(r"^&gt;\s?(.+)$", r"<blockquote>\1</blockquote>", text, flags=re.M)
+    def quote(m):  # подряд идущие строки "> ..." — одна цитата; длинная сворачивается
+        lines = [re.sub(r"^&gt;\s?", "", ln) for ln in m.group(0).strip("\n").split("\n")]
+        tag = "blockquote expandable" if len(lines) >= 4 else "blockquote"
+        return f"<{tag}>" + "\n".join(lines) + "</blockquote>\n"
+
+    text = re.sub(r"(?:^&gt;.*(?:\n|$))+", quote, text, flags=re.M)
+    text = re.sub(r"\|\|(.+?)\|\|", r"<tg-spoiler>\1</tg-spoiler>", text)
+    text = re.sub(r"~~(.+?)~~", r"<s>\1</s>", text)
     text = re.sub(
         r"\[([^\]]+)\]\((https?://[^)\s]+)\)",
         lambda m: f'<a href="{m.group(2)}">{m.group(1)}</a>',
