@@ -133,6 +133,13 @@ async def ask(c: Chat, placeholder: Message) -> str:
 async def chat(msg: Message):
     if not allowed(msg.from_user):
         return
+    ids = [e.custom_emoji_id for e in (msg.entities or []) if e.type == "custom_emoji"]
+    if ids:  # служебный режим: показать ID премиум-эмодзи, ИИ не вызываем
+        line = ""
+        if len(ids) == 3:
+            line = '\n\n<code>EMOJI_IDS={"spark":"%s","think":"%s","ok":"%s"}</code>' % tuple(ids)
+        await msg.answer("ID: " + ", ".join(f"<code>{i}</code>" for i in ids) + line)
+        return
     c = await store.get(msg.chat.id)
     c.history.append({"role": "user", "content": msg.text})
     while c.history and c.history[0]["role"] != "user":
