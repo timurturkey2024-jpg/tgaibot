@@ -3,7 +3,9 @@ services:
     build: .
     restart: unless-stopped
     env_file: .env
+    ports:
+      - "127.0.0.1:8080:8080"   # мини-приложение: только localhost, наружу — через HTTPS-прокси
     volumes:
-      - ./data:/app/data   # SQLite: история диалогов и настройки переживают обновления
+      - ./data:/app/data        # SQLite: история диалогов, журнал и настройки переживают обновления
     # Если на VPS VPN и он ломает Docker-сеть, раскомментируй:
     # network_mode: host

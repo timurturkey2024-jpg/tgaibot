@@ -11,7 +11,7 @@ import time
 from aiogram import Dispatcher, F
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command, CommandObject
-from aiogram.types import (CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, KeyboardButton,
+from aiogram.types import (WebAppInfo, CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, KeyboardButton,
                            Message, ReplyKeyboardMarkup)
 from openai import AsyncOpenAI
 
@@ -119,6 +119,9 @@ def actions(icons: bool) -> InlineKeyboardMarkup:
 
 def menu(c: Chat, icons: bool = True) -> InlineKeyboardMarkup:
     rows, row = [], []
+    if os.getenv("WEBAPP_URL"):
+        rows.append([InlineKeyboardButton(text="Открыть приложение", web_app=WebAppInfo(url=os.environ["WEBAPP_URL"]),
+                                          **({"icon_custom_emoji_id": EMOJI_IDS.get("spark", ICON["all"])} if icons else {}))])
     for k, (e, title, _) in MODES.items():
         row.append(_btn(title, f"mode:{k}", e, ICON[k], icons, k == c.mode))
         if len(row) == 2:

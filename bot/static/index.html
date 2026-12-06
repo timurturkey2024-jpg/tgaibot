@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Oyni</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{
+  --bg:var(--tg-theme-secondary-bg-color,#f2f2f7);
+  --cell:var(--tg-theme-bg-color,#fff);
+  --text:var(--tg-theme-text-color,#000);
+  --hint:var(--tg-theme-hint-color,#8e8e93);
+  --accent:var(--tg-theme-button-color,#007aff);
+  --on-accent:var(--tg-theme-button-text-color,#fff);
+  --sep:color-mix(in srgb,var(--hint) 28%,transparent);
+  --danger:#ff3b30;
+  --r:14px;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);
+  font:16px/1.35 -apple-system,BlinkMacSystemFont,"SF Pro Text","Inter",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
+#view{padding:8px 16px calc(84px + env(safe-area-inset-bottom));min-height:100%}
+h1{font-size:32px;line-height:1.1;font-weight:700;letter-spacing:-.02em;margin:18px 0 4px}
+.sub{color:var(--hint);font-size:14px;margin:0 0 16px}
+.group{background:var(--cell);border-radius:var(--r);overflow:hidden;margin:0 0 20px}
+.group-title{font-size:13px;color:var(--hint);text-transform:uppercase;letter-spacing:.03em;margin:0 16px 6px}
+.row{display:flex;align-items:center;gap:12px;padding:11px 14px;width:100%;text-align:left;position:relative}
+.row+.row::before{content:"";position:absolute;top:0;left:70px;right:0;border-top:.5px solid var(--sep)}
+.row.plain+.row.plain::before{left:14px}
+.row:active{background:color-mix(in srgb,var(--hint) 14%,transparent)}
+.av{flex:none;width:46px;height:46px;border-radius:50%;display:grid;place-items:center;color:#fff;font-weight:600;font-size:17px}
+.col{flex:1;min-width:0}
+.name{font-weight:600;display:flex;justify-content:space-between;gap:8px}
+.time{color:var(--hint);font-size:13px;font-weight:400;flex:none}
+.prev{color:var(--hint);font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.prev b{color:var(--text);font-weight:500}
+.empty{text-align:center;color:var(--hint);padding:56px 24px}
+.empty .big{font-size:44px;margin-bottom:8px}
+.empty p{margin:6px 0}
+.btn{display:block;width:100%;background:var(--accent);color:var(--on-accent);font-weight:600;padding:13px;border-radius:12px;text-align:center}
+.btn.ghost{background:var(--cell);color:var(--accent)}
+.btn.danger{background:var(--cell);color:var(--danger)}
+.btn[disabled]{opacity:.5}
+input[type=search],textarea,.field{width:100%;background:var(--cell);color:var(--text);border:0;border-radius:12px;padding:12px 14px;font:inherit;outline:none;resize:none}
+.search{display:flex;gap:8px;margin-bottom:16px}
+.seg{display:flex;background:color-mix(in srgb,var(--hint) 18%,transparent);border-radius:10px;padding:2px;margin:10px 14px}
+.seg button{flex:1;padding:8px 4px;border-radius:8px;font-weight:500;font-size:15px;transition:.15s}
+.seg button.on{background:var(--cell);box-shadow:0 1px 3px rgba(0,0,0,.15)}
+.hint{color:var(--hint);font-size:13px;padding:0 14px 12px}
+.kv{display:flex;justify-content:space-between;padding:12px 14px}
+.kv+.kv{border-top:.5px solid var(--sep)}.kv span:last-child{color:var(--hint)}
+.card{background:var(--cell);border-radius:var(--r);padding:14px;margin-bottom:16px}
+.card.ans{white-space:pre-wrap;font-size:15.5px}
+.card.ans blockquote{margin:8px 0;padding:2px 0 2px 12px;border-left:3px solid var(--accent)}
+mark{background:color-mix(in srgb,var(--accent) 30%,transparent);color:inherit;border-radius:3px;padding:0 1px}
+.tabs{position:fixed;left:0;right:0;bottom:0;display:flex;justify-content:space-around;
+  padding:8px 8px calc(8px + env(safe-area-inset-bottom));background:color-mix(in srgb,var(--cell) 88%,transparent);
+  backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);border-top:.5px solid var(--sep);z-index:5}
+.tab{display:flex;flex-direction:column;align-items:center;gap:2px;font-size:11px;color:var(--hint);padding:2px 18px}
+.tab.on{color:var(--accent)}.tab svg{width:26px;height:26px}
+/* окно диалога */
+#chat{position:fixed;inset:0;background:var(--bg);z-index:10;display:flex;flex-direction:column;transform:translateX(100%);transition:transform .25s ease}
+#chat.open{transform:none}
+.chead{display:flex;align-items:center;gap:10px;padding:10px 12px;background:color-mix(in srgb,var(--cell) 92%,transparent);border-bottom:.5px solid var(--sep)}
+.chead .av{width:36px;height:36px;font-size:14px}
+.chead .back{color:var(--accent);font-size:28px;line-height:1;padding:0 6px}
+.chead b{display:block;line-height:1.1}.chead small{color:var(--hint)}
+#msgs{flex:1;overflow:auto;padding:10px 12px calc(16px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:3px}
+.day{align-self:center;background:color-mix(in srgb,var(--hint) 22%,transparent);color:var(--hint);font-size:12px;padding:3px 10px;border-radius:10px;margin:10px 0 6px}
+.b{max-width:80%;padding:7px 11px 5px;border-radius:18px;word-wrap:break-word;white-space:pre-wrap;background:var(--cell)}
+.b.in{align-self:flex-start;border-bottom-left-radius:5px}
+.b.out{align-self:flex-end;background:var(--accent);color:var(--on-accent);border-bottom-right-radius:5px}
+.b small{display:block;text-align:right;font-size:11px;opacity:.6;margin-top:1px}
+.b.del{opacity:.55}.b.del span{text-decoration:line-through}
+</style>
+</head>
+<body>
+<main id="view"></main>
+<nav class="tabs" id="tabs"></nav>
+<section id="chat">
+  <div class="chead"><button class="back" id="back">‹</button><div class="av" id="cav"></div><div><b id="cname"></b><small id="cmeta"></small></div></div>
+  <div id="msgs"></div>
+</section>
+<script>
+const tg = window.Telegram && Telegram.WebApp;
+if (tg) { tg.ready(); tg.expand(); try { tg.setHeaderColor('secondary_bg_color'); } catch(e){} }
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const haptic = (t='light') => { try { tg.HapticFeedback.impactOccurred(t); } catch(e){} };
+const PALETTE = ['#ff6b4a','#ff9f0a','#30b0c7','#34c759','#5e7cff','#af52de','#ff5c8a'];
+const color = s => PALETTE[[...String(s)].reduce((a,c)=>a+c.charCodeAt(0),0) % PALETTE.length];
+const initials = n => (n||'?').trim().split(/\s+/).slice(0,2).map(w=>w[0]).join('').toUpperCase();
+const avatar = (n, id) => `<div class="av" style="background:${color(id ?? n)}">${esc(initials(n))}</div>`;
+const ICONS = {
+  chats:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H11l-4.5 4v-4h0A2.5 2.5 0 0 1 4 13.5z"/></svg>',
+  search:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg>',
+  settings:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2.2"/><circle cx="8" cy="17" r="2.2"/></svg>'
+};
+const TABS = [['chats','Чаты'],['search','Поиск'],['settings','Настройки']];
+let state = {tab:'chats', me:null};
+
+async function api(path, body) {
+  const r = await fetch(path, {
+    method: body ? 'POST' : 'GET',
+    headers: {'Authorization': 'tma ' + (tg ? tg.initData : ''), ...(body ? {'Content-Type':'application/json'} : {})},
+    body: body ? JSON.stringify(body) : undefined
+  });
+  const data = await r.json().catch(()=>({}));
+  if (!r.ok) throw Object.assign(new Error(data.error || 'Ошибка'), {status: r.status});
+  return data;
+}
+const fmtTime = ts => new Date(ts*1000).toLocaleTimeString('ru',{hour:'2-digit',minute:'2-digit'});
+function fmtList(ts) {
+  const d = new Date(ts*1000), n = new Date(), days = Math.floor((new Date(n.toDateString()) - new Date(d.toDateString()))/864e5);
+  if (days <= 0) return fmtTime(ts);
+  if (days === 1) return 'Вчера';
+  if (days < 7) return d.toLocaleDateString('ru',{weekday:'short'});
+  return d.toLocaleDateString('ru',{day:'2-digit',month:'2-digit'});
+}
+function fmtDay(ts) {
+  const d = new Date(ts*1000), days = Math.floor((new Date(new Date().toDateString()) - new Date(d.toDateString()))/864e5);
+  return days===0 ? 'Сегодня' : days===1 ? 'Вчера' : d.toLocaleDateString('ru',{day:'numeric',month:'long'});
+}
+const plural = (n, a) => `${n} ${a[(n%100>10&&n%100<15)?2:[2,0,1,1,1,2][Math.min(n%10,5)]]}`;
+
+function renderTabs() {
+  $('#tabs').innerHTML = TABS.map(([k,t]) => `<button class="tab ${state.tab===k?'on':''}" data-t="${k}">${ICONS[k]}<span>${t}</span></button>`).join('');
+  document.querySelectorAll('.tab').forEach(b => b.onclick = () => { if (state.tab!==b.dataset.t){haptic();} state.tab=b.dataset.t; show(); });
+}
+function empty(big, title, text) { return `<div class="empty"><div class="big">${big}</div><b>${title}</b><p>${text}</p></div>`; }
+function errorView(e) {
+  if (!tg || !tg.initData) return empty('📱','Откройте в Telegram','Это приложение работает только внутри Telegram: нажмите кнопку «Открыть» в боте.');
+  if (e.status === 403) return empty('🔒','Нет доступа','Это приложение доступно только владельцу бота.');
+  return empty('⚠️','Не получилось загрузить', esc(e.message));
+}
+
+async function show() {
+  renderTabs(); window.scrollTo(0,0);
+  const v = $('#view');
+  try {
+    if (!state.me) state.me = await api('/api/me');
+    if (state.tab==='chats') await viewChats(v);
+    else if (state.tab==='search') viewSearch(v);
+    else viewSettings(v);
+  } catch (e) { v.innerHTML = errorView(e); }
+}
+
+async function viewChats(v) {
+  const m = state.me, list = await api('/api/chats');
+  let html = `<h1>Переписки</h1><p class="sub">${list.length ? plural(list.length,['диалог','диалога','диалогов']) + ' · ' + plural(m.messages,['сообщение','сообщения','сообщений']) : 'Журнал входящих'}</p>`;
+  if (!list.length) {
+    html += m.connected
+      ? empty('📭','Пока пусто','Бот подключён. Сообщения появятся здесь, как только вам кто-нибудь напишет. Прошлые переписки Telegram ботам не отдаёт.')
+      : empty('🔌','Бот не подключён','Настройки Telegram → Telegram для бизнеса → Чат-боты → выберите этого бота и разрешите отвечать на сообщения.');
+  } else {
+    html += '<div class="group">' + list.map(c => `
+      <button class="row" data-id="${c.id}" data-n="${esc(c.name)}">${avatar(c.name,c.id)}
+        <div class="col"><div class="name"><span>${esc(c.name)}</span><span class="time">${fmtList(c.ts)}</span></div>
+        <div class="prev">${c.mine?'<b>Вы:</b> ':''}${esc(c.last)}</div></div></button>`).join('') + '</div>';
+  }
+  v.innerHTML = html;
+  v.querySelectorAll('.row').forEach(r => r.onclick = () => { haptic(); openChat(r.dataset.id, r.dataset.n); });
+}
+
+async function openChat(id, name) {
+  $('#cav').outerHTML = avatar(name, id).replace('class="av"', 'class="av" id="cav"');
+  $('#cname').textContent = name; $('#cmeta').textContent = '';
+  $('#msgs').innerHTML = '';
+  $('#chat').classList.add('open');
+  if (tg) { tg.BackButton.show(); tg.BackButton.onClick(closeChat); }
+  try {
+    const msgs = await api('/api/chats/' + id);
+    $('#cmeta').textContent = plural(msgs.length, ['сообщение','сообщения','сообщений']);
+    let html = '', last = '';
+    for (const m of msgs) {
+      const day = fmtDay(m.ts);
+      if (day !== last) { html += `<div class="day">${day}</div>`; last = day; }
+      html += `<div class="b ${m.mine?'out':'in'} ${m.deleted?'del':''}"><span>${esc(m.text)}</span><small>${m.deleted?'удалено · ':''}${fmtTime(m.ts)}</small></div>`;
+    }
+    $('#msgs').innerHTML = html;
+    $('#msgs').scrollTop = 1e9;
+  } catch (e) { $('#msgs').innerHTML = errorView(e); }
+}
+function closeChat() { $('#chat').classList.remove('open'); if (tg) { tg.BackButton.hide(); tg.BackButton.offClick(closeChat); } }
+$('#back').onclick = closeChat;
+
+function md(s) {
+  return esc(s).replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/(?:^|\n)(?:&gt;\s?.*(?:\n|$))+/g, m => '<blockquote>'+m.trim().replace(/&gt;\s?/g,'').replace(/\n/g,'<br>')+'</blockquote>');
+}
+function viewSearch(v) {
+  v.innerHTML = `<h1>Поиск</h1><p class="sub">По тексту сообщений и вопросы к журналу</p>
+    <div class="search"><input type="search" id="q" placeholder="Найти в сообщениях"></div><div id="res"></div>
+    <div class="group-title">Спросить ИИ</div>
+    <div class="card"><textarea id="aq" rows="2" placeholder="Например: кто мне писал сегодня и кому я не ответил?" style="padding:0;background:none"></textarea></div>
+    <button class="btn" id="ask">Спросить</button><div id="ans" style="margin-top:16px"></div>`;
+  let t;
+  $('#q').oninput = e => { clearTimeout(t); t = setTimeout(async () => {
+    const term = e.target.value.trim();
+    if (term.length < 2) { $('#res').innerHTML=''; return; }
+    const r = await api('/api/search?q=' + encodeURIComponent(term)).catch(()=>[]);
+    const re = new RegExp('(' + term.replace(/[.*+?^${}()|[\]\\]/g,'\\$&') + ')','ig');
+    $('#res').innerHTML = r.length ? '<div class="group">' + r.map(x => `
+      <button class="row plain" data-id="${x.chat_id}" data-n="${esc(x.chat)}"><div class="col"><div class="name"><span>${esc(x.chat)}</span><span class="time">${fmtList(x.ts)}</span></div>
+      <div class="prev" style="white-space:normal">${esc(x.text).replace(re,'<mark>$1</mark>')}</div></div></button>`).join('') + '</div>'
+      : '<p class="sub" style="text-align:center">Ничего не найдено</p>';
+    $('#res').querySelectorAll('.row').forEach(r => r.onclick = () => openChat(r.dataset.id, r.dataset.n));
+  }, 300); };
+  $('#ask').onclick = async () => {
+    const q = $('#aq').value.trim(); if (!q) return;
+    const b = $('#ask'); b.disabled = true; b.textContent = 'Думаю…'; haptic();
+    try { const r = await api('/api/ask', {q}); $('#ans').innerHTML = `<div class="card ans">${md(r.answer)}</div>`; }
+    catch (e) { $('#ans').innerHTML = `<div class="card">${esc(e.message)}</div>`; }
+    b.disabled = false; b.textContent = 'Спросить';
+  };
+}
+
+function viewSettings(v) {
+  const m = state.me, modes = [['off','Выкл'],['draft','Черновик'],['auto','Авто']];
+  const hints = {off:'Бот молчит, журнал продолжает вестись.', draft:'Бот присылает вам вариант ответа, вы отправляете в одно нажатие.', auto:'Бот отвечает сам от вашего имени, сложное передаёт вам.'};
+  v.innerHTML = `<h1>Настройки</h1><p class="sub">${m.connected ? 'Бот подключён к аккаунту' : 'Бот не подключён'}</p>
+    <div class="group-title">Ответы клиентам</div>
+    <div class="group"><div class="seg" id="seg">${modes.map(([k,t])=>`<button data-m="${k}" class="${m.mode===k?'on':''}">${t}</button>`).join('')}</div><div class="hint" id="mh">${hints[m.mode]}</div></div>
+    <div class="group-title">Сведения для ответов</div>
+    <div class="card" style="padding:0"><textarea id="persona" rows="5" placeholder="Часы работы, цены, адрес, правила. Бот не будет выдумывать то, чего здесь нет.">${esc(m.persona)}</textarea></div>
+    <button class="btn" id="save" style="margin-bottom:24px">Сохранить</button>
+    <div class="group-title">Журнал</div>
+    <div class="group"><div class="kv"><span>Сообщений</span><span>${m.messages}</span></div><div class="kv"><span>Диалогов</span><span>${m.chats}</span></div>
+      <div class="kv"><span>Хранится</span><span>${m.days} дн.</span></div>${m.first_ts?`<div class="kv"><span>Ведётся с</span><span>${new Date(m.first_ts*1000).toLocaleDateString('ru')}</span></div>`:''}</div>
+    <button class="btn danger" id="clear">Очистить журнал</button>`;
+  $('#seg').onclick = async e => {
+    const k = e.target.dataset.m; if (!k) return; haptic();
+    if (k==='auto' && tg && tg.showConfirm) { const ok = await new Promise(r => tg.showConfirm('Бот будет отвечать клиентам сам от вашего имени. Включить?', r)); if (!ok) return; }
+    await api('/api/settings',{mode:k}); state.me.mode = k; viewSettings(v);
+  };
+  $('#save').onclick = async () => { await api('/api/settings',{persona:$('#persona').value}); state.me.persona = $('#persona').value;
+    haptic('medium'); if (tg && tg.showAlert) tg.showAlert('Сохранено'); };
+  $('#clear').onclick = async () => {
+    const go = async () => { await api('/api/clear',{}); state.me = null; show(); };
+    if (tg && tg.showConfirm) tg.showConfirm('Удалить все сохранённые сообщения? Это нельзя отменить.', ok => ok && go()); else go();
+  };
+}
+show();
+</script>
+</body>
+</html>
