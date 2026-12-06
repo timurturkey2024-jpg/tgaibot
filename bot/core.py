@@ -173,13 +173,9 @@ async def on_cb(cb: CallbackQuery):
         await cb.answer()
         c.history.pop()  # убираем старый ответ, генерируем новый
         await store.save(cb.message.chat.id, c)
-        try:
-            await cb.message.edit_reply_markup(reply_markup=None)
-        except TelegramBadRequest:
-            pass
         hint = {"regen": "", "short": "\n\n(Ответь короче: 1–3 предложения.)",
                 "long": "\n\n(Раскрой подробнее: с примерами и деталями.)"}[cb.data]
-        await respond(cb.message, "", append=False, hint=hint)
+        await respond(cb.message, "", append=False, hint=hint, edit_target=cb.message)
         return
     c = await store.get(cb.message.chat.id)
     d = cb.data or ""
@@ -198,7 +194,7 @@ async def on_cb(cb: CallbackQuery):
     await cb.answer(note)
 
 
-async def ask(c: Chat, msg: Message, last=None, model=None):
+async def ask(c: Chat, msg: Message, last=None, model=None, edit_target=None):
     """Стримит ответ. Возвращает (текст, placeholder|None). last — версия последнего сообщения с картинкой."""
     model = model or (MODEL_THINK if c.think else MODEL_FAST)
     history = list(c.history)
@@ -206,7 +202,7 @@ async def ask(c: Chat, msg: Message, last=None, model=None):
         history[-1] = last
     messages = [{"role": "system", "content": f"{MODES[c.mode][2]} {BASE}"}, *history]
     draft_id = random.randint(1, 2**31 - 1)
-    state = {"draft": True, "ph": None}
+    state = {"draft": edit_target is None, "ph": edit_target}  # правка на месте — без черновиков
 
     async def show(txt: str, interval: float, t: list, raw: bool = False):
         if time.monotonic() - t[0] < (interval if state["draft"] else max(interval, 1.3)):
@@ -269,7 +265,7 @@ async def photo(msg: Message):
     await respond(msg, f"[фото] {caption}", last={"role": "user", "content": content}, model=MODEL_FAST)
 
 
-async def respond(msg: Message, user_text: str, last=None, model=None, append: bool = True, hint: str = ""):
+async def respond(msg: Message, user_text: str, last=None, model=None, append: bool = True, hint: str = "", edit_target=None):
     c = await store.get(msg.chat.id)
     if append:
         c.history.append({"role": "user", "content": user_text})
@@ -279,7 +275,7 @@ async def respond(msg: Message, user_text: str, last=None, model=None, append: b
         last = {"role": "user", "content": c.history[-1]["content"] + hint}
     placeholder = None
     try:
-        text, placeholder = await ask(c, msg, last, model)
+        text, placeholder = await ask(c, msg, last, model, edit_target)
         if not text:
             raise RuntimeError("empty answer")
     except Exception:
