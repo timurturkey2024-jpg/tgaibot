@@ -132,6 +132,7 @@ def journal_text(owner_id: int, days: int = 7, max_chars: int = 14000) -> str:
 
 
 core.JOURNAL = journal_text
+core.HAS_JOURNAL = lambda uid: _db.execute("SELECT 1 FROM biz_conn WHERE user_id=? AND enabled=1", (uid,)).fetchone() is not None
 core.BIZ_SETTINGS = lambda msg: show_settings(msg)
 
 

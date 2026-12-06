@@ -92,7 +92,9 @@ def em(name: str, fallback: str) -> str:
 
 dp = Dispatcher()
 JOURNAL = None  # функция журнала переписок (подключает biz.py)
+HAS_JOURNAL = None  # есть ли у владельца подключение и журнал (подключает biz.py)
 BIZ_SETTINGS = None  # показать настройки Business (подключает biz.py)
+INBOX_RE = re.compile(r"(чат|переписк|писал|писала|писали|написал|сообщени|входящ|кто мне|кому я не ответил|что просил|что просила)", re.I)
 HOOKS: list = []  # перехватчики сообщений (Business: ответ владельца на черновик)
 
 
@@ -211,8 +213,13 @@ async def ask(c: Chat, msg: Message, last=None, model=None, edit_target=None):
     history = list(c.history)
     if last is not None:
         history[-1] = last
-    system = f"{MODES[c.mode][2]} {BASE}"
-    if c.mode == "inbox":
+    inbox = c.mode == "inbox"
+    if not inbox and JOURNAL and HAS_JOURNAL and HAS_JOURNAL(msg.chat.id):
+        # вопрос про переписки в любом режиме — автоматически отвечаем по журналу
+        last_q = str(history[-1]["content"] if not isinstance(history[-1]["content"], list) else "")
+        inbox = bool(INBOX_RE.search(last_q))
+    system = f"{MODES['inbox'][2] if inbox else MODES[c.mode][2]} {BASE}"
+    if inbox:
         system += "\n\n=== ЖУРНАЛ ===\n" + (JOURNAL(msg.chat.id) if JOURNAL else "Журнал недоступен.")
     messages = [{"role": "system", "content": system}, *history]
     draft_id = random.randint(1, 2**31 - 1)
