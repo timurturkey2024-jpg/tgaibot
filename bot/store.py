@@ -14,10 +14,11 @@ TTL = 60 * 60 * 24 * 30
 
 
 class Chat:
-    def __init__(self, history=None, mode="all", think=False):
+    def __init__(self, history=None, mode="all", think=False, kb=False):
         self.history: list = history or []
         self.mode = mode
         self.think = think
+        self.kb = kb  # закреплённая панель внизу уже отправлена
 
     def trim(self):
         self.history = self.history[-HISTORY_LEN:]
@@ -64,7 +65,7 @@ class Store:
 
     async def save(self, chat_id: int, c: Chat):
         c.trim()
-        raw = json.dumps({"history": c.history, "mode": c.mode, "think": c.think}, ensure_ascii=False)
+        raw = json.dumps({"history": c.history, "mode": c.mode, "think": c.think, "kb": c.kb}, ensure_ascii=False)
         if URL:
             await self._redis("SET", f"chat:{chat_id}", raw, "EX", TTL)
         elif self._db:

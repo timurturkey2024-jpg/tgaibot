@@ -11,7 +11,8 @@ import time
 from aiogram import Dispatcher, F
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command
-from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
+from aiogram.types import (CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, KeyboardButton,
+                           Message, ReplyKeyboardMarkup)
 from openai import AsyncOpenAI
 
 from .store import Chat, store
@@ -150,6 +151,7 @@ async def show_menu(target, c: Chat, edit: bool = False):
 async def start(msg: Message):
     if allowed(msg.from_user):
         c = await store.get(msg.chat.id)
+        await send_panel(msg, c, "Готов! Меню всегда внизу ↓")
         await show_menu(msg, c)
 
 
@@ -235,6 +237,44 @@ async def ask(c: Chat, msg: Message, last=None, model=None, edit_target=None):
     return text.strip(), state["ph"]
 
 
+PANEL_MENU, PANEL_NEW = {"Меню", "⚙️ Меню"}, {"Новый диалог", "🗑 Новый диалог"}
+
+
+def panel(icons: bool) -> ReplyKeyboardMarkup:
+    """Закреплённая панель под полем ввода: меню всегда под рукой."""
+    if icons:
+        row = [KeyboardButton(text="Меню", icon_custom_emoji_id=EMOJI_IDS.get("spark", ICON["all"])),
+               KeyboardButton(text="Новый диалог", icon_custom_emoji_id=ICON["new"])]
+    else:
+        row = [KeyboardButton(text="⚙️ Меню"), KeyboardButton(text="🗑 Новый диалог")]
+    return ReplyKeyboardMarkup(keyboard=[row], resize_keyboard=True, is_persistent=True,
+                               input_field_placeholder="Спроси что угодно…")
+
+
+async def send_panel(msg: Message, c: Chat, text: str = "Меню всегда под рукой ↓"):
+    for icons in (True, False):
+        try:
+            await msg.answer(text, reply_markup=panel(icons))
+            break
+        except TelegramBadRequest as e:
+            log.warning("панель (icons=%s) не отправилась: %s", icons, e)
+    c.kb = True
+    await store.save(msg.chat.id, c)
+
+
+@dp.message(F.text.in_(PANEL_MENU | PANEL_NEW))
+async def on_panel(msg: Message):
+    if not allowed(msg.from_user):
+        return
+    c = await store.get(msg.chat.id)
+    if msg.text in PANEL_NEW:
+        c.history.clear()
+        await store.save(msg.chat.id, c)
+        await msg.answer(f"{em('ok', '🧹')} Контекст очищен.")
+    else:
+        await show_menu(msg, c)
+
+
 @dp.message(F.text & ~F.text.startswith("/"))
 async def chat(msg: Message):
     if not allowed(msg.from_user):
@@ -305,3 +345,5 @@ async def respond(msg: Message, user_text: str, last=None, model=None, append: b
                 if "not modified" in str(e):
                     break
                 log.warning("отправка (html=%s, icons=%s) не удалась: %s", html_mode, icons, e)
+    if not c.kb:
+        await send_panel(msg, c)
