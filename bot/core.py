@@ -274,7 +274,7 @@ async def ask(c: Chat, msg: Message, last=None, model=None, edit_target=None):
     if inbox:
         system += ("\n\nВ этом режиме шаблон оформления выше важнее ограничения на количество маркеров [[...]]. "
                    "Не пересказывай служебные пометки журнала без нужды.")
-        system += "\n\n=== ЖУРНАЛ ===\n" + (JOURNAL(msg.chat.id, last_q) if JOURNAL else "Журнал недоступен.")
+        system += "\n\n=== ЖУРНАЛ ===\n" + (JOURNAL(msg.chat.id, question=last_q) if JOURNAL else "Журнал недоступен.")
     messages = [{"role": "system", "content": system}, *history]
     draft_id = random.randint(1, 2**31 - 1)
     state = {"draft": edit_target is None, "ph": edit_target}  # правка на месте — без черновиков
