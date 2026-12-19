@@ -349,6 +349,20 @@ def build_mappings(ids: dict) -> dict:
     return {"ICON_IDS": fmt(icon_src), "TEXT_ICON_IDS": fmt(text_src), "EMOJI_IDS": fmt(emoji_src)}
 
 
+async def _retry(call, *args, tries: int = 5, **kwargs):
+    """Повторяет запрос к Telegram, если сработал flood control (retry_after)."""
+    from aiogram.exceptions import TelegramRetryAfter
+    for attempt in range(1, tries + 1):
+        try:
+            return await call(*args, **kwargs)
+        except TelegramRetryAfter as e:
+            wait = int(getattr(e, "retry_after", 60)) + 2
+            if attempt == tries:
+                raise
+            print(f"Flood control: Telegram просит подождать {wait} с (попытка {attempt}/{tries})…", flush=True)
+            await asyncio.sleep(wait)
+
+
 async def upload(env_file: Path, user_id: int, pack_name: str, title: str, recreate: bool, write_env: str):
     from aiogram import Bot
     from aiogram.exceptions import TelegramBadRequest
@@ -381,11 +395,11 @@ async def upload(env_file: Path, user_id: int, pack_name: str, title: str, recre
             raise SystemExit("Слишком длинное имя пака.")
         existing = None
         try:
-            existing = await bot.get_sticker_set(full_name)
+            existing = await _retry(bot.get_sticker_set, full_name)
         except TelegramBadRequest:
             pass
         if existing and recreate:
-            await bot.delete_sticker_set(full_name)
+            await _retry(bot.delete_sticker_set, full_name)
             existing = None
             print("Старый пак удалён.")
         if existing:
@@ -393,10 +407,9 @@ async def upload(env_file: Path, user_id: int, pack_name: str, title: str, recre
         else:
             stickers = [InputSticker(sticker=FSInputFile(paths[k]), format="animated", emoji_list=[PACK[k][0]])
                         for k in keys]
-            await bot.create_new_sticker_set(user_id=user_id, name=full_name, title=title[:64],
-                                             stickers=stickers, sticker_type="custom_emoji",
-                                             needs_repainting=False)
-            existing = await bot.get_sticker_set(full_name)
+            await _retry(bot.create_new_sticker_set, user_id=user_id, name=full_name, title=title[:64],
+                         stickers=stickers, sticker_type="custom_emoji", needs_repainting=False)
+            existing = await _retry(bot.get_sticker_set, full_name)
             print(f"Пак создан: https://t.me/addemoji/{full_name}")
         ids = {}
         for key, sticker in zip(keys, existing.stickers):
