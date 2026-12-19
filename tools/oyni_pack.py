@@ -298,6 +298,38 @@ PACK = {
 }
 
 
+# насколько увеличить новые иконки, чтобы без фона они не выглядели мелкими (как исходные в круге 496px)
+SCALES = {"study": 1.24, "write": 1.22, "translate": 1.34, "inbox": 1.28, "spark": 1.22, "ok": 1.30,
+          "math": 1.42, "wait": 1.32, "today": 1.32, "short": 1.18, "more": 1.34}
+
+
+def scale_layers(layers: list, factor: float) -> list:
+    """Добавляет корневой null-слой с масштабом factor и подчиняет ему все верхние слои."""
+    root = layer(1, ty=3, p=[256, 256, 0], s=[factor * 100, factor * 100, 100])
+    out = []
+    for l in layers:
+        nl = json.loads(json.dumps(l))
+        nl["ind"] += 1
+        if "parent" in nl:
+            nl["parent"] += 1
+        else:
+            nl["parent"] = 1
+            p = nl["ks"]["p"]
+            if p.get("a") == 0:
+                v = list(p["k"])
+                v[0] -= 256
+                v[1] -= 256
+                p["k"] = v
+            else:
+                for kf in p["k"]:
+                    s = list(kf["s"])
+                    s[0] -= 256
+                    s[1] -= 256
+                    kf["s"] = s
+        out.append(nl)
+    return [root] + out
+
+
 def compose(key: str, layers: list) -> dict:
     return {"tgs": 1, "v": "5.5.2", "fr": 60, "ip": 0, "op": FR, "w": 512, "h": 512,
             "ddd": 0, "assets": [], "layers": layers}
@@ -365,7 +397,8 @@ def strip_background(doc: dict) -> dict:
 def generate_all(out_dir: Path = ASSETS) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
     for key, fn in NEW.items():
-        raw = json.dumps(compose(key, fn()), ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        layers = scale_layers(fn(), SCALES.get(key, 1.3))
+        raw = json.dumps(compose(key, layers), ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         tgz = gzip.compress(raw, compresslevel=9, mtime=0)
         (out_dir / f"{key}.tgs").write_bytes(tgz)
         print(f"  {key:10s} {len(tgz):4d} Б")
