@@ -96,6 +96,19 @@ def bg(ind):
     return layer(ind, [gr([el([0, 0], [496, 496]), fl(DARK)])])
 
 
+def _fill(shapes, color, outline=18, **kw):
+    """Заливка с тёмной обводкой, чтобы иконка читалась и на светлом, и на тёмном фоне."""
+    return gr([*shapes, st(DARK, outline), fl(color)], **kw)
+
+
+def _line(shapes, color, width, outline=18, **kw):
+    return gr([*shapes, st(color, width), st(DARK, width + outline)], **kw)
+
+
+def _round_fill(shape, color, round_w=16, outline=18, **kw):
+    return gr([shape, st(color, round_w), st(DARK, round_w + outline), fl(color)], **kw)
+
+
 def star_pts(r, inner):
     return [(0, -r), (inner, -inner), (r, 0), (inner, inner),
             (0, r), (-inner, inner), (-r, 0), (-inner, -inner)]
@@ -107,13 +120,13 @@ def build_study():
                  r=A([0, 0, -5, 5, -4, 0, 0], [0, 30, 38, 50, 62, 80, 180]),
                  s=A([[100, 100, 100], [100, 100, 100], [108, 108, 100], [100, 100, 100]], [0, 40, 48, 60]))
     tassel = layer(2, [
-        gr([el([0, 0], [40, 40]), fl(CORAL)], p=[8, 112]),
-        gr([sh([(0, 0), (8, 100)]), st(CREAM, 16)]),
+        _fill([el([0, 0], [40, 40])], CORAL, outline=14, p=[8, 112]),
+        _line([sh([(0, 0), (8, 100)])], CREAM, 16, outline=16),
     ], parent=1, p=A([[120, -44, 0], [120, -44, 0], [130, -40, 0], [120, -44, 0]], [0, 30, 70, 100]))
-    cap = layer(3, [gr([sh([(0, -105), (175, -35), (0, 35), (-175, -35)], closed=True), st(CREAM, 16), fl(CREAM)])],
+    cap = layer(3, [_round_fill(sh([(0, -105), (175, -35), (0, 35), (-175, -35)], closed=True), CREAM, 16, 18)],
                 parent=1)
-    base = layer(4, [gr([rc([0, 60], [160, 76], 30), fl(CREAM)])], parent=1)
-    return [null, tassel, cap, base, bg(5)]
+    base = layer(4, [_fill([rc([0, 60], [160, 76], 30)], CREAM, 18)], parent=1)
+    return [null, tassel, cap, base]
 
 
 def build_write():
@@ -123,43 +136,43 @@ def build_write():
                  r=A([0, 0, -12, 8, -6, 0, 0], [0, 24, 44, 64, 84, 104, 180]),
                  s=A([[100, 100, 100], [100, 100, 100], [106, 106, 100], [100, 100, 100]], [0, 28, 40, 54]))
     pencil = [
-        gr([sh([(-168, -12), (-198, 0), (-168, 12)], closed=True), fl(CORAL)]),
-        gr([rc([118, 0], [44, 74], 20), fl(CORAL)]),
+        _fill([sh([(-168, -12), (-198, 0), (-168, 12)], closed=True)], CORAL, outline=12),
+        _fill([rc([118, 0], [44, 74], 20)], CORAL, outline=18),
         gr([rc([92, 0], [12, 74], 6), fl(DARK)]),
-        gr([sh([(-120, -37), (-198, 0), (-120, 37)], closed=True), st(CREAM, 16), fl(CREAM)]),
-        gr([rc([0, 0], [250, 74], 26), fl(CREAM)]),
+        _round_fill(sh([(-120, -37), (-198, 0), (-120, 37)], closed=True), CREAM, 16, 18),
+        _fill([rc([0, 0], [250, 74], 26)], CREAM, outline=18),
     ]
     body = layer(2, [gr(pencil, r=-42)], parent=1)
     underline = layer(3, [gr([
         sh([(-106, 150), (106, 150)]),
         tm(A([0, 0, 100, 100], [0, 60, 120, 180])),
-        st(CORAL, 26),
+        st(CORAL, 26), st(DARK, 44),
     ])], o=A([0, 0, 100, 100, 0], [0, 55, 62, 125, 148]))
-    return [null, body, underline, bg(4)]
+    return [null, body, underline]
 
 
 def build_translate():
     null = layer(1, ty=3,
                  s=A([[100, 100, 100], [100, 100, 100], [108, 108, 100], [100, 100, 100]], [0, 38, 50, 64]),
                  r=A([0, 0, 10, -8, 0], [0, 32, 52, 72, 92]))
-    outer = layer(2, [gr([el([0, 0], [256, 256]), st(CREAM, 32)])], parent=1)
-    meridian = layer(3, [gr([el([0, 0], [108, 256]), st(CREAM, 24)])], parent=1)
-    equator = layer(4, [gr([sh([(-128, 0), (128, 0)]), st(CREAM, 24)])], parent=1)
-    dot = layer(5, [gr([el([0, 0], [42, 42]), fl(CORAL)], p=[80, -82],
-                       s=A([[100, 100], [100, 100], [145, 145], [100, 100]], [0, 78, 96, 116]))], parent=1)
-    return [null, dot, outer, meridian, equator, bg(6)]
+    outer = layer(2, [_line([el([0, 0], [256, 256])], CREAM, 32, 18)], parent=1)
+    meridian = layer(3, [_line([el([0, 0], [108, 256])], CREAM, 24, 18)], parent=1)
+    equator = layer(4, [_line([sh([(-128, 0), (128, 0)])], CREAM, 24, 18)], parent=1)
+    dot = layer(5, [_fill([el([0, 0], [42, 42])], CORAL, 14, p=[80, -82],
+                          s=A([[100, 100], [100, 100], [145, 145], [100, 100]], [0, 78, 96, 116]))], parent=1)
+    return [null, dot, outer, meridian, equator]
 
 
 def build_inbox():
     null = layer(1, ty=3,
                  p=A([[256, 256, 0], [256, 256, 0], [256, 242, 0], [256, 260, 0], [256, 256, 0]], [0, 34, 54, 74, 94]),
                  s=A([[100, 100, 100], [100, 100, 100], [106, 106, 100], [100, 100, 100]], [0, 40, 50, 62]))
-    dot = layer(2, [gr([el([0, 0], [54, 54]), fl(CORAL)])], p=[400, 128, 0],
+    dot = layer(2, [_fill([el([0, 0], [54, 54])], CORAL, 14)], p=[400, 128, 0],
                 s=A([[100, 100, 100], [100, 100, 100], [0, 0, 100], [0, 0, 100], [136, 136, 100], [100, 100, 100]],
                     [0, 78, 94, 110, 126, 142]))
     flap = layer(3, [gr([sh([(-134, -72), (0, 20), (134, -72)]), st(DARK, 24)])], parent=1)
-    body = layer(4, [gr([rc([0, 4], [300, 220], 48), fl(CREAM)])], parent=1)
-    return [null, dot, flap, body, bg(5)]
+    body = layer(4, [_fill([rc([0, 4], [300, 220], 48)], CREAM, 18)], parent=1)
+    return [null, dot, flap, body]
 
 
 def build_spark():
@@ -167,12 +180,12 @@ def build_spark():
                  r=A([0, 16, -10, 0], [0, 30, 58, 88]),
                  s=A([[100, 100, 100], [100, 100, 100], [112, 112, 100], [94, 94, 100], [100, 100, 100]],
                      [0, 24, 42, 62, 84]))
-    main = layer(2, [gr([sh(star_pts(132, 34), closed=True), st(CREAM, 14), fl(CREAM)])], parent=1)
-    small = layer(3, [gr([sh(star_pts(48, 12), closed=True), fl(CORAL)])], p=[396, 128, 0],
+    main = layer(2, [_round_fill(sh(star_pts(132, 34), closed=True), CREAM, 14, 18)], parent=1)
+    small = layer(3, [_fill([sh(star_pts(48, 12), closed=True)], CORAL, 14)], p=[396, 128, 0],
                   r=A([0, 0, 120, 120], [0, 96, 116, 180]),
                   s=A([[100, 100, 100], [100, 100, 100], [0, 0, 100], [0, 0, 100], [134, 134, 100], [100, 100, 100]],
                       [0, 64, 80, 96, 112, 128]))
-    return [null, small, main, bg(4)]
+    return [null, small, main]
 
 
 def build_ok():
@@ -182,12 +195,12 @@ def build_ok():
     check = layer(2, [gr([
         sh([(-94, 4), (-26, 72), (104, -76)]),
         tm(A([0, 0, 100, 100], [0, 28, 84, 180])),
-        st(CREAM, 48),
+        st(CREAM, 48), st(DARK, 66),
     ])], parent=1)
-    dot = layer(3, [gr([el([0, 0], [54, 54]), fl(CORAL)])], p=[398, 128, 0],
+    dot = layer(3, [_fill([el([0, 0], [54, 54])], CORAL, 14)], p=[398, 128, 0],
                 s=A([[100, 100, 100], [100, 100, 100], [0, 0, 100], [0, 0, 100], [136, 136, 100], [100, 100, 100]],
                     [0, 80, 96, 112, 128, 144]))
-    return [null, dot, check, bg(4)]
+    return [null, dot, check]
 
 
 def build_math():
@@ -197,54 +210,55 @@ def build_math():
     layers = [null]
     ind = 2
     for i, (x, y) in enumerate(((-52, 6), (0, 6), (52, 6), (-52, 62), (0, 62), (52, 62))):
-        layers.append(layer(ind, [gr([el([0, 0], [34, 34]), fl(CORAL)])], parent=1, p=[x, y, 0],
+        layers.append(layer(ind, [_fill([el([0, 0], [34, 34])], CORAL, 12)], parent=1, p=[x, y, 0],
                             s=A([[100, 100, 100], [100, 100, 100], [140, 140, 100], [100, 100, 100], [100, 100, 100]],
                                 [0, 36 + i * 8, 52 + i * 8, 68 + i * 8, 180])))
         ind += 1
     accent = layer(ind, [gr([rc([0, 0], [74, 14], 7), fl(CORAL)])], parent=1, p=[0, -72, 0])
     screen = layer(ind + 1, [gr([rc([0, 0], [150, 58], 16), fl(DARK)])], parent=1, p=[0, -72, 0])
-    body = layer(ind + 2, [gr([rc([0, 0], [210, 250], 44), fl(CREAM)])], parent=1)
-    return layers + [accent, screen, body, bg(ind + 3)]
+    body = layer(ind + 2, [_fill([rc([0, 0], [210, 250], 44)], CREAM, 18)], parent=1)
+    return layers + [accent, screen, body]
 
 
 def build_wait():
     null = layer(1, ty=3, r=A([0, 0, -10, 9, -5, 0, 0], [0, 28, 50, 72, 94, 116, 180]))
-    clapper = layer(2, [gr([el([0, 0], [52, 52]), fl(CORAL)])], parent=1,
+    clapper = layer(2, [_fill([el([0, 0], [52, 52])], CORAL, 14)], parent=1,
                     p=A([[0, 108, 0], [0, 108, 0], [10, 112, 0], [-10, 112, 0], [0, 108, 0]], [0, 28, 50, 72, 94]))
-    knob = layer(3, [gr([el([0, -124], [38, 38]), fl(CREAM)])], parent=1)
-    rim = layer(4, [gr([rc([0, 78], [240, 36], 18), fl(CREAM)])], parent=1)
-    bell = layer(5, [gr([el([0, -38], [200, 190]), rc([0, 16], [200, 130], 64), fl(CREAM)])], parent=1)
-    return [null, clapper, knob, rim, bell, bg(6)]
+    knob = layer(3, [_fill([el([0, -132], [38, 38])], CREAM, 18)], parent=1)
+    bell_pts = [(-112, 92), (-120, 72), (-102, 40), (-94, 0), (-90, -36), (-78, -68), (-56, -92), (-28, -110),
+                (0, -118), (28, -110), (56, -92), (78, -68), (90, -36), (94, 0), (102, 40), (120, 72), (112, 92)]
+    bell = layer(4, [_round_fill(sh(bell_pts, closed=True), CREAM, 26, 20)], parent=1)
+    return [null, clapper, knob, bell]
 
 
 def build_today():
     null = layer(1, ty=3,
                  p=A([[256, 256, 0], [256, 256, 0], [256, 242, 0], [256, 260, 0], [256, 256, 0]], [0, 34, 54, 74, 94]),
                  s=A([[100, 100, 100], [100, 100, 100], [106, 106, 100], [100, 100, 100]], [0, 40, 50, 62]))
-    today_dot = layer(2, [gr([el([0, 0], [32, 32]), fl(CORAL)])], parent=1, p=[-70, 8, 0],
+    today_dot = layer(2, [_fill([el([0, 0], [32, 32])], CORAL, 14)], parent=1, p=[-70, 8, 0],
                       s=A([[100, 100, 100], [100, 100, 100], [145, 145, 100], [100, 100, 100]], [0, 82, 100, 120]))
     dots = layer(3, [gr([el([x, y], [30, 30]), fl(DARK)]) for x, y in
                      ((0, 8), (70, 8), (-70, 62), (0, 62), (70, 62))], parent=1)
-    rings = layer(4, [gr([rc([0, 0], [24, 64], 12), fl(CREAM)], p=[-68, -126]),
-                      gr([rc([0, 0], [24, 64], 12), fl(CREAM)], p=[68, -126])], parent=1)
+    rings = layer(4, [_fill([rc([0, 0], [24, 64], 12)], CREAM, 18, p=[-68, -126]),
+                      _fill([rc([0, 0], [24, 64], 12)], CREAM, 18, p=[68, -126])], parent=1)
     header = layer(5, [gr([rc([0, -58], [230, 44], 14), fl(DARK)])], parent=1)
-    body = layer(6, [gr([rc([0, 12], [270, 232], 44), fl(CREAM)])], parent=1)
-    return [null, today_dot, dots, rings, header, body, bg(7)]
+    body = layer(6, [_fill([rc([0, 12], [270, 232], 44)], CREAM, 18)], parent=1)
+    return [null, today_dot, dots, rings, header, body]
 
 
 def build_short():
     null = layer(1, ty=3,
                  s=A([[100, 100, 100], [100, 100, 100], [106, 106, 100], [100, 100, 100]], [0, 36, 48, 62]))
-    pivot = layer(2, [gr([el([0, 0], [30, 30]), fl(CORAL)])], parent=1)
+    pivot = layer(2, [_fill([el([0, 0], [30, 30])], CORAL, 12)], parent=1)
     blade_a = layer(3, [gr([
-        gr([sh([(-100, 86), (104, -96)]), st(CREAM, 30)]),
-        gr([el([-128, 122], [84, 84]), st(CREAM, 24)]),
+        _line([sh([(-100, 86), (104, -96)])], CREAM, 30, 18),
+        _line([el([-128, 122], [84, 84])], CREAM, 24, 18),
     ], r=A([-8, 6, -8, 6, -8, 6, -8, -8], [0, 18, 36, 54, 72, 90, 108, 126]))], parent=1)
     blade_b = layer(4, [gr([
-        gr([sh([(100, 86), (-104, -96)]), st(CREAM, 30)]),
-        gr([el([128, 122], [84, 84]), st(CREAM, 24)]),
+        _line([sh([(100, 86), (-104, -96)])], CREAM, 30, 18),
+        _line([el([128, 122], [84, 84])], CREAM, 24, 18),
     ], r=A([8, -6, 8, -6, 8, -6, 8, 8], [0, 18, 36, 54, 72, 90, 108, 126]))], parent=1)
-    return [null, pivot, blade_a, blade_b, bg(5)]
+    return [null, pivot, blade_a, blade_b]
 
 
 def build_more():
@@ -252,14 +266,14 @@ def build_more():
                  r=A([0, 0, -7, 7, -3, 0, 0], [0, 28, 46, 64, 82, 100, 180]),
                  s=A([[100, 100, 100], [100, 100, 100], [108, 108, 100], [100, 100, 100]], [0, 36, 48, 62]))
     plus = layer(2, [gr([
-        gr([rc([0, 0], [84, 26], 13), fl(CORAL)]),
-        gr([rc([0, 0], [26, 84], 13), fl(CORAL)]),
+        _fill([rc([0, 0], [84, 26], 13)], CORAL, 14),
+        _fill([rc([0, 0], [26, 84], 13)], CORAL, 14),
     ], p=[-20, -20], s=A([[100, 100], [100, 100], [135, 135], [100, 100]], [0, 78, 98, 118]))], parent=1)
     lens = layer(3, [
-        gr([el([0, 0], [200, 200]), st(CREAM, 30)], p=[-20, -20]),
-        gr([sh([(58, 58), (130, 130)]), st(CREAM, 34)]),
+        _line([el([0, 0], [200, 200])], CREAM, 30, 18, p=[-20, -20]),
+        _line([sh([(58, 58), (130, 130)])], CREAM, 34, 18),
     ], parent=1)
-    return [null, plus, lens, bg(4)]
+    return [null, plus, lens]
 
 
 NEW = {
@@ -289,6 +303,65 @@ def compose(key: str, layers: list) -> dict:
             "ddd": 0, "assets": [], "layers": layers}
 
 
+def _near(c, target, tol=0.03):
+    c = c.get("k") if isinstance(c, dict) else c
+    return (isinstance(c, list) and len(c) >= 3
+            and all(isinstance(c[i], (int, float)) and abs(c[i] - target[i]) < tol for i in range(3)))
+
+
+def _is_bg(l) -> bool:
+    if l.get("ty") != 4 or len(l.get("shapes", [])) != 1:
+        return False
+    items = l["shapes"][0].get("it", [])
+    has_el = any(i.get("ty") == "el" and i.get("s", {}).get("k") == [496, 496] for i in items)
+    has_dark = any(i.get("ty") == "fl" and _near(i.get("c", {}), DARK) for i in items)
+    return has_el and has_dark
+
+
+def _dark_stroke(w):
+    return {"ty": "st", "c": K(DARK), "o": K(100), "w": K(w), "lc": 2, "lj": 2}
+
+
+def strip_background(doc: dict) -> dict:
+    """Убирает тёмный круг у исходных эмодзи и добавляет тёмную обводку к кремовым деталям,
+    чтобы они читались и на светлом, и на тёмном фоне. Повторный вызов ничего не меняет."""
+    doc = json.loads(json.dumps(doc))
+    drop = {l["ind"] for l in doc["layers"] if _is_bg(l)}
+    if not drop:
+        return doc
+    doc["layers"] = [l for l in doc["layers"] if l["ind"] not in drop]
+    for l in doc["layers"]:
+        if l.get("ty") != 4:
+            continue
+        for g in l.get("shapes", []):
+            it = g.get("it", [])
+            shp = next((i for i in it if i.get("ty") == "sh"), None)
+            verts = ((shp or {}).get("ks", {}).get("k", {}) or {}).get("v")
+            if verts == [[-112, 56], [-112, 142], [-36, 92]]:  # хвостик облачка chats: не обводим изнутри
+                it[:] = [
+                    {"ty": "sh", "ks": shp["ks"]}, {"ty": "fl", "c": K(CREAM), "o": K(100), "r": 1},
+                    {"ty": "tr", "p": K([0, 0]), "a": K([0, 0]), "s": K([100, 100]), "r": K(0), "o": K(100)},
+                ]
+                g["it"] = it
+                l["shapes"].insert(0, gr([
+                    sh([(-112, 112), (-112, 142), (-64, 110)]), _dark_stroke(18),
+                ]))
+                break
+            has_cream_fill = any(i.get("ty") == "fl" and _near(i.get("c", {}), CREAM) for i in it)
+            cream_strokes = [i for i in it if i.get("ty") == "st" and _near(i.get("c", {}), CREAM)]
+            if has_cream_fill:
+                if cream_strokes:
+                    w = max(s["w"]["k"] for s in cream_strokes)
+                    it.insert(max(it.index(s) for s in cream_strokes) + 1, _dark_stroke(w + 16))
+                else:
+                    idx = min(i for i, x in enumerate(it) if x.get("ty") == "fl")
+                    it.insert(idx, _dark_stroke(16))
+            elif cream_strokes:
+                for s in cream_strokes:
+                    it.insert(it.index(s) + 1, _dark_stroke(s["w"]["k"] + 18))
+    return doc
+
+
 def generate_all(out_dir: Path = ASSETS) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
     for key, fn in NEW.items():
@@ -296,6 +369,18 @@ def generate_all(out_dir: Path = ASSETS) -> Path:
         tgz = gzip.compress(raw, compresslevel=9, mtime=0)
         (out_dir / f"{key}.tgs").write_bytes(tgz)
         print(f"  {key:10s} {len(tgz):4d} Б")
+    # исходные 17 эмодзи: один раз убираем фон и добавляем обводку
+    for path in sorted(out_dir.glob("*.tgs")):
+        if path.stem in NEW:
+            continue
+        doc = json.loads(gzip.decompress(path.read_bytes()))
+        if not any(_is_bg(l) for l in doc.get("layers", [])):
+            continue
+        doc = strip_background(doc)
+        tgz = gzip.compress(json.dumps(doc, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
+                            compresslevel=9, mtime=0)
+        path.write_bytes(tgz)
+        print(f"  {path.stem:10s} {len(tgz):4d} Б (без фона)")
     missing = [k for k in PACK if not (out_dir / f"{k}.tgs").exists()]
     if missing:
         print("Нет файлов для:", ", ".join(missing))
