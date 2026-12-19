@@ -49,10 +49,21 @@ MODES = {  # ключ: (обычный эмодзи, название, пром�
     "code": ("👨‍💻", "Код", "Ты сеньор-разработчик. Давай рабочий код, объясняй кратко, указывай на подводные камни."),
     "study": ("🎓", "Учёба", "Ты терпеливый репетитор. Объясняй с нуля, на примерах, проверяй понимание вопросом в конце."),
     "write": ("✍️", "Тексты", "Ты редактор и копирайтер. Пиши живо, без канцелярита, предлагай 2-3 варианта."),
-    "inbox": ("📬", "Входящие", "Ты личный секретарь владельца. Ниже журнал его личных переписок в Telegram (входящие и его ответы). "
+    "inbox": ("📬", "Входящие",
+              "Ты личный секретарь владельца. Ниже журнал его личных переписок в Telegram (входящие и его ответы). "
               "Отвечай ТОЛЬКО по журналу: кто, когда и что писал, кому он не ответил, о чём просили, договорённости и сроки. "
-              "Группируй по людям, указывай время. Не выдумывай: если в журнале нет — скажи, что данных нет "
-              "(журнал ведётся только с момента подключения бота). Срочное выделяй цитатой."),
+              "Не выдумывай: если в журнале нет — скажи, что данных нет (журнал ведётся только с момента подключения бота).\n"
+              "Оформление ответа в Telegram — соблюдай строго (в этом режиме маркеры [[...]] можно использовать в каждом блоке):\n"
+              "1. Первая строка — короткий итог: [[chat]] **Итог:** … (до 10 слов).\n"
+              "2. Каждый человек — отдельный блок:\n"
+              "[[chat]] **Имя** · время (например «сегодня 14:20» или «вчера 09:05»)\n"
+              "> самая важная фраза из его сообщения или суть (одна цитата, до 160 символов)\n"
+              "[[pen]] что просит / что нужно сделать (один короткий пункт, если есть)\n"
+              "[[no]] Ждёт ответа — добавь эту строку, только если последнее сообщение в чате от него "
+              "(или он есть в списке «Ждут ответа» в журнале).\n"
+              "3. Блоки разделяй пустой строкой, людей сортируй по свежести сообщений. Без заголовков #, таблиц и нумерации.\n"
+              "4. В конце — одна строка-подсказка: [[branch]] Можно спросить: «…» (один уместный вопрос по журналу).\n"
+              "5. Если подходящих сообщений нет или журнал пуст — ответь коротко без блоков и подскажи /business."),
     "tr": ("🌍", "Перевод", "Ты переводчик. Переводи точно и естественно; если язык не указан — RU<->EN. Только перевод, без комментариев."),
 }
 # Премиум-эмодзи для кнопок и меню (набор владельца). Если Telegram их не примет — бот сам вернётся к обычным.
@@ -94,7 +105,12 @@ dp = Dispatcher()
 JOURNAL = None  # функция журнала переписок (подключает biz.py)
 HAS_JOURNAL = None  # есть ли у владельца подключение и журнал (подключает biz.py)
 BIZ_SETTINGS = None  # показать настройки Business (подключает biz.py)
-INBOX_RE = re.compile(r"(чат|переписк|\bсоо\b|смс|писал|писала|писали|написал|сообщени|входящ|кто мне|кому я не ответил|что просил|что просила|прочита\w*\s+(мои\s+)?(соо|чат|переписк|сообщ))", re.I)
+INBOX_RE = re.compile(r"(чат|переписк|\bсоо\b|смс|писал|писала|писали|написал|сообщени|входящ|кто мне|кому я не ответил|что просил|что просила|непрочитан|не\s*ответил|прочита\w*\s+(мои\s+)?(соо|чат|переписк|сообщ))", re.I)
+INBOX_Q = {  # быстрые вопросы под ответом по журналу
+    "wait": "Кому я не ответил? Покажи по людям: имя, время, о чём писал.",
+    "today": "Кто мне писал сегодня? Покажи по людям: имя, время и суть.",
+    "week": "Что мне писали за неделю? Покажи главное по людям.",
+}
 HOOKS: list = []  # перехватчики сообщений (Business: ответ владельца на черновик)
 
 
@@ -109,7 +125,19 @@ def _btn(text, data, emoji, icon_id, icons, selected=False):
     return InlineKeyboardButton(text=f"{'✅ ' if selected else ''}{emoji} {text}", callback_data=data)
 
 
-def actions(icons: bool) -> InlineKeyboardMarkup:
+def actions(icons: bool, inbox: bool = False) -> InlineKeyboardMarkup:
+    if inbox:  # под ответом о переписках — быстрые вопросы по журналу
+        rows = [
+            [_btn("Заново", "regen", "🔄", ICON["new"], icons),
+             _btn("Ждут ответа", "iq:wait", "🔔", ICON["inbox"], icons)],
+            [_btn("Сегодня", "iq:today", "📅", ICON["study"], icons),
+             _btn("За неделю", "iq:week", "🗓", ICON["write"], icons)],
+        ]
+        if os.getenv("WEBAPP_URL"):
+            extra = {"icon_custom_emoji_id": EMOJI_IDS.get("spark", ICON["all"])} if icons else {}
+            rows.append([InlineKeyboardButton(text="Открыть журнал", web_app=WebAppInfo(url=os.environ["WEBAPP_URL"]),
+                                              **extra)])
+        return InlineKeyboardMarkup(inline_keyboard=rows)
     return InlineKeyboardMarkup(inline_keyboard=[[
         _btn("Заново", "regen", "🔄", ICON["new"], icons),
         _btn("Короче", "short", "✂️", ICON["write"], icons),
@@ -129,6 +157,11 @@ def menu(c: Chat, icons: bool = True) -> InlineKeyboardMarkup:
             row = []
     if row:
         rows.append(row)
+    if c.mode == "inbox":  # быстрые вопросы по журналу прямо из меню
+        rows.append([
+            _btn("Ждут ответа", "iq:wait", "🔔", ICON["inbox"], icons),
+            _btn("Сегодня", "iq:today", "📅", ICON["study"], icons),
+        ])
     rows.append([_btn(f"Глубокое мышление: {'вкл' if c.think else 'выкл'}", "think", "🧠", ICON["deep"], icons, c.think)])
     rows.append([_btn("Новый диалог", "reset", "🗑", ICON["new"], icons)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
@@ -137,11 +170,16 @@ def menu(c: Chat, icons: bool = True) -> InlineKeyboardMarkup:
 def menu_text(c: Chat, icons: bool = True) -> str:
     e, title, _ = MODES[c.mode]
     mode = f'<tg-emoji emoji-id="{ICON[c.mode]}">{e}</tg-emoji> {title}' if icons else f"{e} {title}"
+    if c.mode == "inbox":
+        tip = ("Режим: {mode}\nСпрашивай: «кто мне писал сегодня?», «кому я не ответил?», «что просил Иван?» — "
+               "или нажми кнопку ниже.").format(mode=mode)
+    else:
+        tip = ("Режим: {mode}\nГлубокое мышление — для сложных задач: логика, математика, "
+               "разбор кода. Отвечает дольше, но точнее.").format(mode=mode)
     return (
         f"{em('spark', '✨')} <b>{BOT_NAME}</b>\n\n"
         "Пиши вопрос — отвечу. Выбери режим под задачу:\n"
-        f"<blockquote>Режим: {mode}\nГлубокое мышление — для сложных задач: логика, математика, "
-        "разбор кода. Отвечает дольше, но точнее.</blockquote>"
+        f"<blockquote>{tip}</blockquote>"
     )
 
 
@@ -195,6 +233,17 @@ async def on_cb(cb: CallbackQuery):
         return
     c = await store.get(cb.message.chat.id)
     d = cb.data or ""
+    if d.startswith("iq:"):  # быстрые вопросы по журналу
+        q = INBOX_Q.get(d[3:])
+        if not q:
+            return await cb.answer()
+        await cb.answer("Смотрю переписки…")
+        try:
+            await cb.message.edit_reply_markup(reply_markup=None)
+        except TelegramBadRequest:
+            pass
+        await respond(cb.message, q)
+        return
     note = ""
     if d.startswith("mode:") and d[5:] in MODES:
         c.mode = d[5:]
@@ -217,13 +266,15 @@ async def ask(c: Chat, msg: Message, last=None, model=None, edit_target=None):
     if last is not None:
         history[-1] = last
     inbox = c.mode == "inbox"
+    last_q = str(history[-1]["content"] if history and not isinstance(history[-1]["content"], list) else "")
     if not inbox and JOURNAL:
         # вопрос про переписки в любом режиме — автоматически отвечаем по журналу
-        last_q = str(history[-1]["content"] if not isinstance(history[-1]["content"], list) else "")
         inbox = bool(INBOX_RE.search(last_q))
     system = f"{MODES['inbox'][2] if inbox else MODES[c.mode][2]} {BASE}"
     if inbox:
-        system += "\n\n=== ЖУРНАЛ ===\n" + (JOURNAL(msg.chat.id) if JOURNAL else "Журнал недоступен.")
+        system += ("\n\nВ этом режиме шаблон оформления выше важнее ограничения на количество маркеров [[...]]. "
+                   "Не пересказывай служебные пометки журнала без нужды.")
+        system += "\n\n=== ЖУРНАЛ ===\n" + (JOURNAL(msg.chat.id, last_q) if JOURNAL else "Журнал недоступен.")
     messages = [{"role": "system", "content": system}, *history]
     draft_id = random.randint(1, 2**31 - 1)
     state = {"draft": edit_target is None, "ph": edit_target}  # правка на месте — без черновиков
@@ -246,7 +297,9 @@ async def ask(c: Chat, msg: Message, last=None, model=None, edit_target=None):
             pass
 
     t = [0.0]
-    if c.think and last is None:
+    if inbox and last is None:
+        await show("<i>Смотрю переписки…</i>", 0, t, raw=True)
+    elif c.think and last is None:
         await show("<i>Думаю…</i>", 0, t, raw=True)
     stream = await llm.chat.completions.create(model=model, messages=messages, stream=True, max_tokens=1500)
     text = ""
@@ -338,6 +391,8 @@ async def respond(msg: Message, user_text: str, last=None, model=None, append: b
         c.history.pop(0)
     if hint and last is None:  # «короче» / «подробнее»: подсказка только для этого запроса, в историю не пишем
         last = {"role": "user", "content": c.history[-1]["content"] + hint}
+    last_user = c.history[-1]["content"] if c.history and isinstance(c.history[-1]["content"], str) else ""
+    inbox_answer = c.mode == "inbox" or bool(INBOX_RE.search(last_user))  # особые кнопки под ответом о переписках
     placeholder = None
     try:
         text, placeholder = await ask(c, msg, last, model, edit_target)
@@ -361,7 +416,7 @@ async def respond(msg: Message, user_text: str, last=None, model=None, append: b
         # каскад: HTML+премиум-иконки -> HTML+обычные эмодзи -> простой текст
         for html_mode, icons in ((True, True), (True, False), (False, False)):
             try:
-                kw = {"reply_markup": actions(icons)} if is_last else {}
+                kw = {"reply_markup": actions(icons, inbox_answer)} if is_last else {}
                 body = render(part) if html_mode else part
                 pm = {} if html_mode else {"parse_mode": None}
                 await (placeholder.edit_text(body, **kw, **pm) if edit else msg.answer(body, **kw, **pm))

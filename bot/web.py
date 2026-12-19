@@ -117,7 +117,8 @@ async def ask(request):
     if len(hits) >= 30:
         return web.json_response({"error": "Лимит вопросов в час исчерпан"}, status=429)
     hits.append(now)
-    system = f"{core.MODES['inbox'][2]} {core.BASE}\n\n=== ЖУРНАЛ ===\n{biz.journal_text(uid)}"
+    system = (f"{core.MODES['inbox'][2]} {core.BASE}\n\nВ этом режиме шаблон оформления выше важнее ограничения "
+              f"на количество маркеров [[...]].\n\n=== ЖУРНАЛ ===\n{biz.journal_text(uid, question=question)}")
     r = await core.llm.chat.completions.create(model=core.MODEL_FAST, max_tokens=1200, messages=[
         {"role": "system", "content": system}, {"role": "user", "content": question}])
     return web.json_response({"answer": (r.choices[0].message.content or "").strip()})

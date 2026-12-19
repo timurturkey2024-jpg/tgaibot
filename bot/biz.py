@@ -1,6 +1,7 @@
 """Business-режим: бот подключён к аккаунту владельца и помогает отвечать клиентам в личных чатах."""
 import html
 import os
+import re
 import sqlite3
 import time
 from datetime import datetime, timedelta, timezone
@@ -106,18 +107,102 @@ def _fmt(ts: float) -> str:
     return datetime.fromtimestamp(ts, TZ).strftime("%d.%m %H:%M")
 
 
-def journal_text(owner_id: int, days: int = 7, max_chars: int = 14000) -> str:
-    """Журнал для режима «Входящие»: сообщения по людям с временем (самые свежие, в пределах лимита)."""
+def _ago(ts: float, now: float) -> str:
+    d = max(0, int(now - ts))
+    if d < 60:
+        return "только что"
+    if d < 3600:
+        return f"{d // 60} мин назад"
+    if d < 86400:
+        return f"{d // 3600} ч назад"
+    return f"{d // 86400} дн назад"
+
+
+def _days_word(days: int) -> str:
+    if days % 100 in (11, 12, 13, 14):
+        return "дней"
+    if days % 10 == 1:
+        return "день"
+    if days % 10 in (2, 3, 4):
+        return "дня"
+    return "дней"
+
+
+def _window(question: str, now: float, days: int = None):
+    """Период из вопроса: «сегодня», «вчера», «за неделю», «за месяц» (по умолчанию 7 дней).
+    Возвращает (с какого ts, по какой ts, длительность в днях, подпись периода)."""
+    if days:
+        d = max(1, min(days, LOG_DAYS))
+        return now - d * 86400, now + 1, d, f"за {d} {_days_word(d)}"
+    q = (question or "").lower()
+    midnight = datetime.fromtimestamp(now, TZ).replace(hour=0, minute=0, second=0, microsecond=0)
+    if "сегодня" in q or "с утра" in q:
+        return midnight.timestamp(), now + 1, 1, "сегодня"
+    if "вчера" in q:
+        return (midnight - timedelta(days=1)).timestamp(), midnight.timestamp(), 1, "вчера"
+    d = LOG_DAYS if ("месяц" in q or "30 дн" in q) else 7
+    return now - d * 86400, now + 1, d, f"за {d} {_days_word(d)}"
+
+
+def _match_chats(owner_id: int, question: str) -> list:
+    """Имена из журнала, упомянутые в вопросе («что просил Иван?»). Возвращает chat_id."""
+    q = (question or "").lower()
+    if not q:
+        return []
+    rows = _db.execute("SELECT DISTINCT chat_id, chat_name FROM biz_log WHERE owner_id=?", (owner_id,)).fetchall()
+    matched = []
+    for chat_id, name in rows:
+        n = (name or "").strip().lower()
+        if len(n) >= 3 and n in q:
+            matched.append(chat_id)
+            continue
+        first = n.split()[0] if n.split() else ""
+        stem = first[:-1] if len(first) > 4 and first[-1] in "аяйь" else first
+        if len(stem) >= 4 and re.search(rf"(?<![а-яёa-z]){re.escape(stem)}", q):
+            matched.append(chat_id)
+    return matched
+
+
+def _waiting(owner_id: int, since: float, limit: int = 8):
+    """Чаты, где последнее сообщение за период — не от владельца (ждут ответа)."""
+    return _db.execute(
+        "SELECT l.chat_name, l.sender, l.text, l.ts FROM biz_log l "
+        "JOIN (SELECT chat_id, MAX(id) AS mid FROM biz_log WHERE owner_id=? AND ts>? GROUP BY chat_id) m ON l.id=m.mid "
+        "WHERE l.from_owner=0 AND l.ts>? ORDER BY l.ts DESC LIMIT ?",
+        (owner_id, since, since, limit),
+    ).fetchall()
+
+
+def journal_text(owner_id: int, days: int = None, max_chars: int = 14000, question: str = "") -> str:
+    """Журнал для режима «Входящие»: сообщения по людям с временем (самые свежие, в пределах лимита).
+    Учитывает вопрос: период («сегодня», «вчера», «за неделю») и имя человека."""
     now = time.time()
-    rows = _db.execute("SELECT chat_id, chat_name, sender, from_owner, text, ts, deleted FROM biz_log "
-                       "WHERE owner_id=? AND ts>? ORDER BY ts DESC LIMIT 800", (owner_id, now - days * 86400)).fetchall()
+    since, until, days, label = _window(question, now, days)
+    only = _match_chats(owner_id, question)
+    if only:
+        marks = ",".join("?" * len(only))
+        rows = _db.execute(
+            f"SELECT chat_id, chat_name, sender, from_owner, text, ts, deleted FROM biz_log "
+            f"WHERE owner_id=? AND ts>=? AND ts<? AND chat_id IN ({marks}) ORDER BY ts DESC LIMIT 800",
+            (owner_id, since, until, *only)).fetchall()
+    else:
+        rows = _db.execute("SELECT chat_id, chat_name, sender, from_owner, text, ts, deleted FROM biz_log "
+                           "WHERE owner_id=? AND ts>=? AND ts<? ORDER BY ts DESC LIMIT 800",
+                           (owner_id, since, until)).fetchall()
     if not rows:
         n = _db.execute("SELECT COUNT(*) FROM biz_conn WHERE user_id=? AND enabled=1", (owner_id,)).fetchone()[0]
         if not n:
             return ("Бот НЕ подключён к аккаунту владельца, поэтому доступа к его перепискам нет. Скажи об этом и "
                     "предложи открыть /business и подключить бота (Настройки Telegram → Telegram для бизнеса → Чат-боты).")
-        return ("Бот подключён, но журнал пока пуст: сообщений после подключения ещё не было. Журнал ведётся только "
-                "с момента подключения, прошлые переписки Telegram ботам не отдаёт. Скажи об этом коротко.")
+        total = _db.execute("SELECT COUNT(*) FROM biz_log WHERE owner_id=?", (owner_id,)).fetchone()[0]
+        if not total:
+            return ("Бот подключён, но журнал пока пуст: сообщений после подключения ещё не было. Журнал ведётся только "
+                    "с момента подключения, прошлые переписки Telegram ботам не отдаёт. Скажи об этом коротко.")
+        if only:
+            return (f"В журнале нет сообщений от этого человека ({label}). Скажи об этом коротко"
+                    + (" и предложи посмотреть за неделю или месяц." if days < LOG_DAYS else "."))
+        return (f"Сообщений ({label}) нет, но в журнале есть более старые. Скажи об этом коротко"
+                + (" и предложи посмотреть за неделю или месяц." if days < LOG_DAYS else "."))
     first = _db.execute("SELECT MIN(ts) FROM biz_log WHERE owner_id=?", (owner_id,)).fetchone()[0]
     picked, size = [], 0
     for r in rows:
@@ -127,12 +212,29 @@ def journal_text(owner_id: int, days: int = 7, max_chars: int = 14000) -> str:
         picked.append(r)
         size += n
     groups: dict = {}
+    last_ts: dict = {}
     for chat_id, name, sender, from_owner, text, ts, deleted in reversed(picked):
         who = "Вы" if from_owner else sender
-        groups.setdefault((chat_id, name), []).append(f"[{_fmt(ts)}] {who}: {text}{' (удалено)' if deleted else ''}")
-    out = [f"Сейчас: {_fmt(now)}. Журнал ведётся с {_fmt(first)}. Показаны последние сообщения за {days} дн."]
+        key = (chat_id, name)
+        groups.setdefault(key, []).append(f"[{_fmt(ts)}] {who}: {text}{' (удалено)' if deleted else ''}")
+        last_ts[key] = max(last_ts.get(key, 0), ts)
+    out = [f"Сейчас: {_fmt(now)}. Журнал ведётся с {_fmt(first)}. Показаны последние сообщения ({label})."]
+    if only:
+        names = ", ".join(sorted({k[1] or "без имени" for k in groups}))
+        out.append(f"Фильтр по человеку: {names}. Показаны только его сообщения и ответы владельца ему.")
+    if not only:
+        wait = _waiting(owner_id, now - max(days, 7) * 86400)
+        if wait:
+            items = []
+            for name, sender, text, ts in wait:
+                short = (text or "").replace("\n", " ")
+                if len(short) > 60:
+                    short = short[:57] + "…"
+                items.append(f"{name or sender or 'без имени'} ({_ago(ts, now)}): «{short}»")
+            out.append("Ждут ответа (последнее сообщение в чате не от владельца): " + "; ".join(items))
     for (chat_id, name), lines in groups.items():
-        out.append(f"\n### {name}\n" + "\n".join(lines))
+        out.append(f"\n### {name or 'Чат ' + str(chat_id)} · {len(lines)} сообщ. · последнее {_fmt(last_ts[(chat_id, name)])}\n"
+                   + "\n".join(lines))
     return "\n".join(out)
 
 

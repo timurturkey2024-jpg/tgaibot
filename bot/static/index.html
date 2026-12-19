@@ -52,8 +52,27 @@ input[type=search],textarea,.field{width:100%;background:var(--cell);color:var(-
 .kv{display:flex;justify-content:space-between;padding:12px 14px}
 .kv+.kv{border-top:.5px solid var(--sep)}.kv span:last-child{color:var(--hint)}
 .card{background:var(--cell);border-radius:var(--r);padding:14px;margin-bottom:16px}
-.card.ans{white-space:pre-wrap;font-size:15.5px}
-.card.ans blockquote{margin:8px 0;padding:2px 0 2px 12px;border-left:3px solid var(--accent)}
+.card.ans{font-size:15.5px;line-height:1.45}
+.card.ans p{margin:0 0 9px}.card.ans p:last-child{margin-bottom:0}
+.card.ans b{font-weight:650}
+.card.ans blockquote{margin:8px 0;padding:8px 12px;border-left:3px solid var(--accent);
+  background:color-mix(in srgb,var(--accent) 8%,transparent);border-radius:0 10px 10px 0;white-space:pre-wrap}
+.card.ans ul,.card.ans ol{margin:6px 0 9px;padding-left:22px}
+.card.ans li{margin:3px 0}
+.card.ans code{font:13.5px ui-monospace,SFMono-Regular,Menlo,monospace;
+  background:color-mix(in srgb,var(--hint) 16%,transparent);padding:1px 5px;border-radius:5px}
+.card.ans pre{background:color-mix(in srgb,var(--hint) 16%,transparent);padding:10px 12px;border-radius:10px;
+  overflow:auto;margin:8px 0}
+.card.ans pre code{background:none;padding:0}
+.card.ans .spoiler{background:color-mix(in srgb,var(--hint) 30%,transparent);border-radius:4px;padding:0 3px;color:transparent}
+.chips{display:flex;gap:8px;overflow-x:auto;margin:12px 0 0;padding-bottom:2px;scrollbar-width:none}
+.chips::-webkit-scrollbar{display:none}
+.chip{flex:none;background:var(--cell);color:var(--accent);font-size:13.5px;font-weight:500;padding:8px 12px;border-radius:999px;white-space:nowrap}
+.chip:active{opacity:.7}
+.typing{display:inline-flex;gap:4px;align-items:center;padding:2px 0}
+.typing i{width:6px;height:6px;border-radius:50%;background:var(--hint);animation:blink 1.2s infinite ease-in-out}
+.typing i:nth-child(2){animation-delay:.2s}.typing i:nth-child(3){animation-delay:.4s}
+@keyframes blink{0%,80%,100%{opacity:.25;transform:translateY(0)}40%{opacity:1;transform:translateY(-2px)}}
 mark{background:color-mix(in srgb,var(--accent) 30%,transparent);color:inherit;border-radius:3px;padding:0 1px}
 .tabs{position:fixed;left:0;right:0;bottom:0;display:flex;justify-content:space-around;
   padding:8px 8px calc(8px + env(safe-area-inset-bottom));background:color-mix(in srgb,var(--cell) 88%,transparent);
@@ -186,15 +205,55 @@ async function openChat(id, name) {
 function closeChat() { $('#chat').classList.remove('open'); if (tg) { tg.BackButton.hide(); tg.BackButton.offClick(closeChat); } }
 $('#back').onclick = closeChat;
 
+const MARKER = {chat:'💬',no:'❌',pen:'✍️',doc:'📄',lock:'🔒',code:'💻',math:'🧮',branch:'🔀',tag:'🏷',image:'🖼',user:'👤',time:'🕒',wait:'⏳'};
 function md(s) {
-  return esc(s).replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/(?:^|\n)(?:&gt;\s?.*(?:\n|$))+/g, m => '<blockquote>'+m.trim().replace(/&gt;\s?/g,'').replace(/\n/g,'<br>')+'</blockquote>');
+  const stash = [];
+  const keep = h => { stash.push(h); return `\u0000${stash.length - 1}\u0000`; };
+  let src = esc(String(s ?? '')).replace(/\[\[([a-z]+)\]\]/g, (m, k) => MARKER[k] || '');
+  src = src.replace(/```([^\n`]*)\n([\s\S]*?)```/g, (m, lang, code) => keep(`<pre><code>${code.replace(/\n$/, '')}</code></pre>`));
+  src = src.replace(/`([^`\n]+)`/g, (m, c) => keep(`<code>${c}</code>`));
+  const inline = t => t
+    .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
+    .replace(/__(.+?)__/g, '<b>$1</b>')
+    .replace(/\|\|(.+?)\|\|/g, '<span class="spoiler">$1</span>')
+    .replace(/~~(.+?)~~/g, '<s>$1</s>')
+    .replace(/(?<![*\w])\*(?!\s)([^*\n]+?)(?<!\s)\*(?![*\w])/g, '<i>$1</i>');
+  let html = '', list = null, quote = [], para = [];
+  const closeList = () => { if (list) { html += `</${list}>`; list = null; } };
+  const flushQuote = () => { if (quote.length) { html += `<blockquote>${inline(quote.join('\n')).replace(/\n/g, '<br>')}</blockquote>`; quote = []; } };
+  const flushPara = () => { if (para.length) { html += `<p>${inline(para.join('\n')).replace(/\n/g, '<br>')}</p>`; para = []; } };
+  const flushAll = () => { flushPara(); flushQuote(); closeList(); };
+  for (const raw of src.split('\n')) {
+    const line = raw.trim();
+    if (!line) { flushAll(); continue; }
+    let m;
+    if ((m = line.match(/^&gt;\s?(.*)$/))) { flushPara(); closeList(); quote.push(m[1]); continue; }
+    if ((m = line.match(/^[-*•]\s+(.*)$/))) {
+      flushPara(); flushQuote();
+      if (list !== 'ul') { closeList(); html += '<ul>'; list = 'ul'; }
+      html += `<li>${inline(m[1])}</li>`; continue;
+    }
+    if ((m = line.match(/^\d+[.)]\s+(.*)$/))) {
+      flushPara(); flushQuote();
+      if (list !== 'ol') { closeList(); html += '<ol>'; list = 'ol'; }
+      html += `<li>${inline(m[1])}</li>`; continue;
+    }
+    if ((m = line.match(/^#{1,6}\s+(.*)$/))) { flushAll(); html += `<p><b>${inline(m[1])}</b></p>`; continue; }
+    if ((m = line.match(/^\u0000(\d+)\u0000$/))) { flushAll(); html += stash[+m[1]]; continue; }
+    flushQuote(); closeList(); para.push(line);
+  }
+  flushAll();
+  return html.replace(/\u0000(\d+)\u0000/g, (m, i) => stash[+i]);
 }
 function viewSearch(v) {
+  const ideas = ['Кто мне писал сегодня?', 'Кому я не ответил?', 'Что мне писали вчера?', 'О чём просили за неделю?'];
   v.innerHTML = `<h1>Поиск</h1><p class="sub">По тексту сообщений и вопросы к журналу</p>
     <div class="search"><input type="search" id="q" placeholder="Найти в сообщениях"></div><div id="res"></div>
     <div class="group-title">Спросить ИИ</div>
     <div class="card"><textarea id="aq" rows="2" placeholder="Например: кто мне писал сегодня и кому я не ответил?" style="padding:0;background:none"></textarea></div>
-    <button class="btn" id="ask">Спросить</button><div id="ans" style="margin-top:16px"></div>`;
+    <button class="btn" id="ask">Спросить</button>
+    <div class="chips" id="chips">${ideas.map(x => `<button class="chip">${esc(x)}</button>`).join('')}</div>
+    <div id="ans" style="margin-top:16px"></div>`;
   let t;
   $('#q').oninput = e => { clearTimeout(t); t = setTimeout(async () => {
     const term = e.target.value.trim();
@@ -207,13 +266,16 @@ function viewSearch(v) {
       : '<p class="sub" style="text-align:center">Ничего не найдено</p>';
     $('#res').querySelectorAll('.row').forEach(r => r.onclick = () => openChat(r.dataset.id, r.dataset.n));
   }, 300); };
-  $('#ask').onclick = async () => {
-    const q = $('#aq').value.trim(); if (!q) return;
+  const run = async q => {
+    if (!q) return;
     const b = $('#ask'); b.disabled = true; b.textContent = 'Думаю…'; haptic();
+    $('#ans').innerHTML = '<div class="card"><span class="typing"><i></i><i></i><i></i></span></div>';
     try { const r = await api('/api/ask', {q}); $('#ans').innerHTML = `<div class="card ans">${md(r.answer)}</div>`; }
-    catch (e) { $('#ans').innerHTML = `<div class="card">${esc(e.message)}</div>`; }
-    b.disabled = false; b.textContent = 'Спросить';
+    catch (e) { $('#ans').innerHTML = `<div class="card ans">${esc(e.message)}</div>`; }
+    b.disabled = false; b.textContent = 'Спросить'; haptic();
   };
+  $('#ask').onclick = () => run($('#aq').value.trim());
+  document.querySelectorAll('#chips .chip').forEach(c => c.onclick = () => { $('#aq').value = c.textContent; run(c.textContent); });
 }
 
 function viewSettings(v) {
