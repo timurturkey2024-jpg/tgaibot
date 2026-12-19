@@ -17,6 +17,7 @@ from openai import AsyncOpenAI
 
 from .store import Chat, store
 from .fmt import md_to_html, rich_html, split_html_safe
+from .net import open_url, web_search
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("tgaibot")
@@ -37,15 +38,26 @@ for _k in ("spark", "think", "ok"):  # проще для ввода: EMOJI_SPARK
 
 llm = AsyncOpenAI(api_key=os.environ["DEEPSEEK_API_KEY"], base_url=os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com"))
 
+WEB_TOOLS = os.getenv("WEB_TOOLS", "1").lower() not in ("0", "false", "off", "no")
+TOOL_ROUNDS = int(os.getenv("WEB_TOOL_ROUNDS", "3"))  # сколько раз модель может сходить в интернет за ответ
+TOOLS = [
+    {"type": "function", "function": {
+        "name": "web_search",
+        "description": "Найти информацию в интернете: новости, курсы, цены, погода, события, свежие факты.",
+        "parameters": {"type": "object", "properties": {
+            "query": {"type": "string", "description": "Поисковый запрос"}}, "required": ["query"]}}},
+    {"type": "function", "function": {
+        "name": "open_url",
+        "description": "Открыть веб-страницу по ссылке из результатов поиска и прочитать её текст.",
+        "parameters": {"type": "object", "properties": {
+            "url": {"type": "string", "description": "Полный http(s)-адрес страницы"}}, "required": ["url"]}}},
+]
 BASE = (
     "Отвечай на языке пользователя. КОРОТКО: обычно 2–6 предложений, без вступлений, без итогов, "
-    "без пересказа вопроса. Подробно — только если просят. Оформление для Telegram: **жирным** выделяй "
-    "главное, списки через «- », главную мысль или определение оформляй цитатой (строка с «> »), "
-    "подсказки и ответ-сюрприз прячь в ||спойлер||, код — в `коде` и блоках ```. "
-    "Без заголовков #, без таблиц, без обычных эмодзи. Изредка (не больше одной на ответ, только если "
-    "уместно) начни блок с маркера-иконки: [[code]] код, [[doc]] документы и тексты, [[math]] расчёты, "
-    "[[pen]] правки и письмо, [[lock]] безопасность, [[branch]] варианты или процесс, [[tag]] цены, "
-    "[[no]] ошибка или нельзя, [[image]] изображения, [[chat]] общение."
+    "без пересказа вопроса. Подробно — только если просят. Оформляй ответ для Telegram чисто и аккуратно: "
+    "**жирным** выделяй только главное, перечисления — списком через «- », важную мысль или цитату — "
+    "строкой с «> », код — в `коде` и блоках ```. Без заголовков #, таблиц, обычных эмодзи и маркеров [[...]]. "
+    "Не используй спойлеры и зачёркивание без необходимости."
 )
 MODES = {  # ключ: (обычный эмодзи, название, промпт)
     "all": ("💬", "Универсал", "Ты умный помощник на все случаи жизни."),
@@ -262,11 +274,17 @@ async def ask(c: Chat, msg: Message, last=None, model=None, edit_target=None):
         # вопрос про переписки в любом режиме — автоматически отвечаем по журналу
         inbox = bool(INBOX_RE.search(last_q))
     model = model or (MODEL_INBOX if inbox else (MODEL_THINK if c.think else MODEL_FAST))
+    use_tools = WEB_TOOLS and not inbox
     system = f"{MODES['inbox'][2] if inbox else MODES[c.mode][2]} {BASE}"
     if inbox:
-        system += ("\n\nВ этом режиме следуй шаблону оформления выше: без эмодзи и маркеров [[...]]. "
-                   "Не пересказывай служебные пометки журнала без нужды.")
+        system += ("\n\nВ этом режиме следуй шаблону оформления выше: заголовки ### для имён разрешены, "
+                   "эмодзи и маркеры [[...]] не нужны. Не пересказывай служебные пометки журнала без нужды.")
         system += "\n\n=== ЖУРНАЛ ===\n" + (JOURNAL(msg.chat.id, question=last_q) if JOURNAL else "Журнал недоступен.")
+    elif use_tools:
+        system += ("\n\nУ тебя есть доступ в интернет через инструменты web_search и open_url. Используй их, когда "
+                   "нужны свежие данные (новости, курсы, цены, погода, события, расписания) или когда пользователь "
+                   "просит найти или проверить информацию в сети. Не выдумывай факты и ссылки — опирайся на "
+                   "результаты инструментов. Если брал данные из сети, коротко укажи источник ссылкой в конце.")
     messages = [{"role": "system", "content": system}, *history]
     draft_id = random.randint(1, 2**31 - 1)
     state = {"draft": edit_target is None, "ph": edit_target}  # правка на месте — без черновиков
@@ -293,15 +311,70 @@ async def ask(c: Chat, msg: Message, last=None, model=None, edit_target=None):
         await show("<i>Смотрю переписки…</i>", 0, t, raw=True)
     elif c.think and last is None:
         await show("<i>Думаю…</i>", 0, t, raw=True)
-    stream = await llm.chat.completions.create(model=model, messages=messages, stream=True,
-                                               max_tokens=INBOX_MAX_TOKENS if inbox else 1500)
+
     text = ""
-    async for chunk in stream:
-        if not chunk.choices:
-            continue
-        text += chunk.choices[0].delta.content or ""
-        if text:
-            await show(text[-3900:], 0.45, t)
+    for step in range(TOOL_ROUNDS + 1):
+        kw = {"model": model, "messages": messages, "stream": True,
+              "max_tokens": INBOX_MAX_TOKENS if inbox else 1500}
+        if use_tools:
+            kw["tools"] = TOOLS
+            kw["tool_choice"] = "none" if step == TOOL_ROUNDS else "auto"
+        try:
+            stream = await llm.chat.completions.create(**kw)
+        except Exception as e:
+            # модель/провайдер не поддерживает инструменты — отвечаем без интернета
+            if use_tools and step == 0 and "tool" in str(e).lower():
+                log.warning("инструменты недоступны, отвечаю без интернета: %s", e)
+                use_tools = False
+                stream = await llm.chat.completions.create(model=model, messages=messages, stream=True,
+                                                           max_tokens=1500)
+            else:
+                raise
+        text = ""
+        calls: dict = {}
+        async for chunk in stream:
+            if not chunk.choices:
+                continue
+            delta = chunk.choices[0].delta
+            if delta.content:
+                text += delta.content
+                await show(text[-3900:], 0.45, t)
+            for tc in (getattr(delta, "tool_calls", None) or []):
+                idx = tc.index if tc.index is not None else 0
+                slot = calls.setdefault(idx, {"id": "", "name": "", "arguments": ""})
+                if tc.id:
+                    slot["id"] = tc.id
+                fn = tc.function
+                if fn is not None:
+                    if fn.name:
+                        slot["name"] += fn.name
+                    if fn.arguments:
+                        slot["arguments"] += fn.arguments
+        if not calls or not use_tools or step == TOOL_ROUNDS:
+            break
+        ordered = [calls[i] for i in sorted(calls)]
+        messages.append({
+            "role": "assistant",
+            "content": text or "",
+            "tool_calls": [{"id": c["id"] or f"call_{i}", "type": "function",
+                            "function": {"name": c["name"], "arguments": c["arguments"] or "{}"}}
+                           for i, c in enumerate(ordered)],
+        })
+        t[0] = 0.0
+        await show("<i>Ищу в интернете…</i>", 0, t, raw=True)
+        for i, c in enumerate(ordered):
+            try:
+                args = json.loads(c["arguments"] or "{}")
+            except Exception:
+                args = {}
+            if c["name"] == "web_search":
+                result = await web_search(str(args.get("query", "")))
+            elif c["name"] == "open_url":
+                result = await open_url(str(args.get("url", "")))
+            else:
+                result = f"Неизвестный инструмент: {c['name']}"
+            messages.append({"role": "tool", "tool_call_id": c["id"] or f"call_{i}", "content": result[:6000]})
+        t[0] = 0.0
     return text.strip(), state["ph"]
 
 
@@ -406,24 +479,24 @@ async def respond(msg: Message, user_text: str, last=None, model=None, append: b
     for i, part in enumerate(parts):
         edit = placeholder is not None and i == 0
         is_last = i == len(parts) - 1 and with_actions
-        if inbox_answer:  # ответы по журналу — красивой Rich-карточкой (sendRichMessage)
-            rich = InputRichMessage(html=rich_html(part))
-            for icons in (True, False):
-                try:
-                    kw = {"reply_markup": actions(icons, True)} if is_last else {}
-                    if edit:
-                        await placeholder.edit_text(rich_message=rich, **kw)
-                    else:
-                        await msg.answer_rich(rich, **kw)
+        # все ответы — красивой Rich-карточкой (sendRichMessage), с откатом на обычный HTML
+        rich = InputRichMessage(html=rich_html(part))
+        for icons in (True, False):
+            try:
+                kw = {"reply_markup": actions(icons, inbox_answer)} if is_last else {}
+                if edit:
+                    await placeholder.edit_text(rich_message=rich, **kw)
+                else:
+                    await msg.answer_rich(rich, **kw)
+                break
+            except Exception as e:
+                if "not modified" in str(e):
                     break
-                except Exception as e:
-                    if "not modified" in str(e):
-                        break
-                    log.warning("Rich-сообщение (icons=%s) не отправилось: %s", icons, e)
-            else:  # Rich API недоступен — шлём как обычный HTML-ответ
-                rich = None
-            if rich is not None:
-                continue
+                log.warning("Rich-сообщение (icons=%s) не отправилось: %s", icons, e)
+        else:  # Rich API недоступен — шлём как обычный HTML-ответ
+            rich = None
+        if rich is not None:
+            continue
         # каскад: HTML+премиум-иконки -> HTML+обычные эмодзи -> простой текст
         for html_mode, icons in ((True, True), (True, False), (False, False)):
             try:
