@@ -467,18 +467,51 @@ def build_mappings(ids: dict) -> dict:
     return {"ICON_IDS": fmt(icon_src), "TEXT_ICON_IDS": fmt(text_src), "EMOJI_IDS": fmt(emoji_src)}
 
 
-async def _retry(call, *args, tries: int = 5, **kwargs):
+async def _retry(call, *args, tries: int = 8, **kwargs):
     """Повторяет запрос к Telegram, если сработал flood control (retry_after)."""
     from aiogram.exceptions import TelegramRetryAfter
     for attempt in range(1, tries + 1):
         try:
             return await call(*args, **kwargs)
         except TelegramRetryAfter as e:
-            wait = int(getattr(e, "retry_after", 60)) + 2
+            wait = int(getattr(e, "retry_after", 60)) + 5
             if attempt == tries:
                 raise
-            print(f"Flood control: Telegram просит подождать {wait} с (попытка {attempt}/{tries})…", flush=True)
+            print(f"Flood control: Telegram просит подождать {wait} с (попытка {attempt}/{tries}, "
+                  f"не прерывай — скрипт сам продолжит)…", flush=True)
             await asyncio.sleep(wait)
+
+
+async def inspect(env_file: Path):
+    """Показать, какому паку принадлежат текущие иконки бота (по ID из core.py)."""
+    from aiogram import Bot
+    file_env = read_env_file(env_file)
+    token = os.getenv("BOT_TOKEN") or file_env.get("BOT_TOKEN", "")
+    if not token:
+        raise SystemExit("Нет BOT_TOKEN (переменная окружения или .env).")
+    ids = ["5235560143072050236", "5233338399439498024", "5233387366361641108", "5233355733927505888",
+           "5235567148163706664", "5233310327533256526", "5235805192431119764", "5235926198839716431",
+           "5235516076707588278", "5235981036982152735", "5233723735315364370", "5233608501342810840"]
+    bot = Bot(token)
+    try:
+        me = await bot.get_me()
+        print("Бот:", me.username)
+        stickers = await _retry(bot.get_custom_emoji_stickers, ids)
+        sets = {}
+        for s in stickers:
+            print("id", s.custom_emoji_id, "emoji", s.emoji, "set", s.set_name)
+            if s.set_name:
+                sets[s.set_name] = True
+        for name in sets:
+            try:
+                st = await _retry(bot.get_sticker_set, name)
+                print(f"\nSET {name}: title={st.title!r} type={st.sticker_type} count={len(st.stickers)}")
+                for i, s in enumerate(st.stickers):
+                    print(i, s.emoji, s.custom_emoji_id)
+            except Exception as e:
+                print("Ошибка получения пака", name, ":", e)
+    finally:
+        await bot.session.close()
 
 
 async def upload(env_file: Path, user_id: int, pack_name: str, title: str, recreate: bool, write_env: str):
@@ -547,6 +580,7 @@ async def upload(env_file: Path, user_id: int, pack_name: str, title: str, recre
 def main():
     ap = argparse.ArgumentParser(description="Анимированные custom-эмодзи Oyni для tgaibot")
     ap.add_argument("--upload", action="store_true", help="создать пак в Telegram и получить ID")
+    ap.add_argument("--inspect", action="store_true", help="показать существующий пак по ID иконок из core.py")
     ap.add_argument("--user-id", type=int, default=0, help="Telegram ID владельца пака")
     ap.add_argument("--name", default="oyni_bot", help="короткое имя пака (латиница)")
     ap.add_argument("--title", default="Oyni — Нейро", help="название пака")
@@ -554,7 +588,9 @@ def main():
     ap.add_argument("--env-file", default=str(ROOT / ".env"), help="файл с BOT_TOKEN")
     ap.add_argument("--write-env", default="", help="куда записать ICON_IDS/TEXT_ICON_IDS/EMOJI_IDS")
     args = ap.parse_args()
-    if args.upload:
+    if args.inspect:
+        asyncio.run(inspect(Path(args.env_file)))
+    elif args.upload:
         asyncio.run(upload(Path(args.env_file), args.user_id, args.name, args.title, args.recreate, args.write_env))
     else:
         print("Генерирую новые TGS:")
