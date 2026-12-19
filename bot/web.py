@@ -119,7 +119,7 @@ async def ask(request):
     hits.append(now)
     system = (f"{core.MODES['inbox'][2]} {core.BASE}\n\nВ этом режиме следуй шаблону оформления выше: "
               f"без эмодзи и маркеров [[...]].\n\n=== ЖУРНАЛ ===\n{biz.journal_text(uid, question=question)}")
-    r = await core.llm.chat.completions.create(model=core.MODEL_FAST, max_tokens=1200, messages=[
+    r = await core.llm.chat.completions.create(model=core.MODEL_INBOX, max_tokens=core.INBOX_MAX_TOKENS, messages=[
         {"role": "system", "content": system}, {"role": "user", "content": question}])
     return web.json_response({"answer": (r.choices[0].message.content or "").strip()})
 

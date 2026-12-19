@@ -25,6 +25,9 @@ BIZ_PROMPT = (
     "Если клиент прямо спросит, с кем он общается, честно скажи, что это ИИ-ассистент владельца.\n\n"
 )
 LOG_DAYS = int(os.getenv("LOG_DAYS", "30"))            # сколько дней хранить журнал
+JOURNAL_CHARS = int(os.getenv("JOURNAL_CHARS", "6000"))  # сколько символов журнала отдавать модели (экономия токенов)
+JOURNAL_ROWS = int(os.getenv("JOURNAL_ROWS", "300"))
+MSG_CHARS = 400                                         # длинные сообщения в журнале обрезаем
 TZ = timezone(timedelta(hours=int(os.getenv("UTC_OFFSET", "3"))))  # для времени в сводках
 TAKEOVER_SEC = 3600       # после ручного ответа владельца бот молчит в этом чате
 MAX_REPLIES_PER_HOUR = 15
@@ -173,22 +176,23 @@ def _waiting(owner_id: int, since: float, limit: int = 8):
     ).fetchall()
 
 
-def journal_text(owner_id: int, days: int = None, max_chars: int = 14000, question: str = "") -> str:
+def journal_text(owner_id: int, days: int = None, max_chars: int = None, question: str = "") -> str:
     """Журнал для режима «Входящие»: сообщения по людям с временем (самые свежие, в пределах лимита).
     Учитывает вопрос: период («сегодня», «вчера», «за неделю») и имя человека."""
     now = time.time()
+    max_chars = max_chars or JOURNAL_CHARS
     since, until, days, label = _window(question, now, days)
     only = _match_chats(owner_id, question)
     if only:
         marks = ",".join("?" * len(only))
         rows = _db.execute(
             f"SELECT chat_id, chat_name, sender, from_owner, text, ts, deleted FROM biz_log "
-            f"WHERE owner_id=? AND ts>=? AND ts<? AND chat_id IN ({marks}) ORDER BY ts DESC LIMIT 800",
-            (owner_id, since, until, *only)).fetchall()
+            f"WHERE owner_id=? AND ts>=? AND ts<? AND chat_id IN ({marks}) ORDER BY ts DESC LIMIT ?",
+            (owner_id, since, until, *only, JOURNAL_ROWS)).fetchall()
     else:
         rows = _db.execute("SELECT chat_id, chat_name, sender, from_owner, text, ts, deleted FROM biz_log "
-                           "WHERE owner_id=? AND ts>=? AND ts<? ORDER BY ts DESC LIMIT 800",
-                           (owner_id, since, until)).fetchall()
+                           "WHERE owner_id=? AND ts>=? AND ts<? ORDER BY ts DESC LIMIT ?",
+                           (owner_id, since, until, JOURNAL_ROWS)).fetchall()
     if not rows:
         n = _db.execute("SELECT COUNT(*) FROM biz_conn WHERE user_id=? AND enabled=1", (owner_id,)).fetchone()[0]
         if not n:
@@ -206,10 +210,11 @@ def journal_text(owner_id: int, days: int = None, max_chars: int = 14000, questi
     first = _db.execute("SELECT MIN(ts) FROM biz_log WHERE owner_id=?", (owner_id,)).fetchone()[0]
     picked, size = [], 0
     for r in rows:
-        n = len(r[4]) + 40
+        text = r[4] if len(r[4]) <= MSG_CHARS else r[4][:MSG_CHARS - 1] + "…"
+        n = len(text) + 40
         if size + n > max_chars:
             break
-        picked.append(r)
+        picked.append((*r[:4], text, *r[5:]))
         size += n
     groups: dict = {}
     last_ts: dict = {}

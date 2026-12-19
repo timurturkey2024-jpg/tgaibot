@@ -24,6 +24,9 @@ log = logging.getLogger("tgaibot")
 BOT_NAME = os.getenv("BOT_NAME", "Нейро")
 MODEL_FAST = os.getenv("MODEL_FAST", "deepseek-chat")
 MODEL_THINK = os.getenv("MODEL_THINK", "deepseek-reasoner")
+# Вопросы о переписках — простая задача: дешёвая быстрая модель даже при включённом «глубоком мышлении»
+MODEL_INBOX = os.getenv("MODEL_INBOX") or MODEL_FAST
+INBOX_MAX_TOKENS = int(os.getenv("INBOX_MAX_TOKENS", "700"))
 HISTORY_LEN = int(os.getenv("HISTORY_LEN", "20"))
 ALLOWED = {int(x) for x in os.getenv("ALLOWED_USER_IDS", "").split(",") if x.strip()}
 # {"spark": "5368324170671202286", ...} — ID премиум-эмодзи; пусто = обычные эмодзи
@@ -250,7 +253,6 @@ async def on_cb(cb: CallbackQuery):
 
 async def ask(c: Chat, msg: Message, last=None, model=None, edit_target=None):
     """Стримит ответ. Возвращает (текст, placeholder|None). last — версия последнего сообщения с картинкой."""
-    model = model or (MODEL_THINK if c.think else MODEL_FAST)
     history = list(c.history)
     if last is not None:
         history[-1] = last
@@ -259,6 +261,7 @@ async def ask(c: Chat, msg: Message, last=None, model=None, edit_target=None):
     if not inbox and JOURNAL:
         # вопрос про переписки в любом режиме — автоматически отвечаем по журналу
         inbox = bool(INBOX_RE.search(last_q))
+    model = model or (MODEL_INBOX if inbox else (MODEL_THINK if c.think else MODEL_FAST))
     system = f"{MODES['inbox'][2] if inbox else MODES[c.mode][2]} {BASE}"
     if inbox:
         system += ("\n\nВ этом режиме следуй шаблону оформления выше: без эмодзи и маркеров [[...]]. "
@@ -290,7 +293,8 @@ async def ask(c: Chat, msg: Message, last=None, model=None, edit_target=None):
         await show("<i>Смотрю переписки…</i>", 0, t, raw=True)
     elif c.think and last is None:
         await show("<i>Думаю…</i>", 0, t, raw=True)
-    stream = await llm.chat.completions.create(model=model, messages=messages, stream=True, max_tokens=1500)
+    stream = await llm.chat.completions.create(model=model, messages=messages, stream=True,
+                                               max_tokens=INBOX_MAX_TOKENS if inbox else 1500)
     text = ""
     async for chunk in stream:
         if not chunk.choices:
