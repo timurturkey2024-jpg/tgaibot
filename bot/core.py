@@ -11,12 +11,12 @@ import time
 from aiogram import Dispatcher, F
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command, CommandObject
-from aiogram.types import (WebAppInfo, CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, KeyboardButton,
-                           Message, ReplyKeyboardMarkup)
+from aiogram.types import (WebAppInfo, CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, InputRichMessage,
+                           KeyboardButton, Message, ReplyKeyboardMarkup)
 from openai import AsyncOpenAI
 
 from .store import Chat, store
-from .fmt import md_to_html, split_html_safe
+from .fmt import md_to_html, rich_html, split_html_safe
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("tgaibot")
@@ -53,17 +53,17 @@ MODES = {  # ключ: (обычный эмодзи, название, пром�
               "Ты личный секретарь владельца. Ниже журнал его личных переписок в Telegram (входящие и его ответы). "
               "Отвечай ТОЛЬКО по журналу: кто, когда и что писал, кому он не ответил, о чём просили, договорённости и сроки. "
               "Не выдумывай: если в журнале нет — скажи, что данных нет (журнал ведётся только с момента подключения бота).\n"
-              "Оформление ответа в Telegram — соблюдай строго (в этом режиме маркеры [[...]] можно использовать в каждом блоке):\n"
-              "1. Первая строка — короткий итог: [[chat]] **Итог:** … (до 10 слов).\n"
-              "2. Каждый человек — отдельный блок:\n"
-              "[[chat]] **Имя** · время (например «сегодня 14:20» или «вчера 09:05»)\n"
-              "> самая важная фраза из его сообщения или суть (одна цитата, до 160 символов)\n"
-              "[[pen]] что просит / что нужно сделать (один короткий пункт, если есть)\n"
-              "[[no]] Ждёт ответа — добавь эту строку, только если последнее сообщение в чате от него "
-              "(или он есть в списке «Ждут ответа» в журнале).\n"
-              "3. Блоки разделяй пустой строкой, людей сортируй по свежести сообщений. Без заголовков #, таблиц и нумерации.\n"
-              "4. В конце — одна строка-подсказка: [[branch]] Можно спросить: «…» (один уместный вопрос по журналу).\n"
-              "5. Если подходящих сообщений нет или журнал пуст — ответь коротко без блоков и подскажи /business."),
+              "Формат ответа — простой и чистый, без эмодзи, маркеров [[...]], списков и таблиц:\n"
+              "- Сначала одна короткая строка-сводка (до 12 слов), без слова «Итог» и без жирного.\n"
+              "- Затем для каждого человека отдельный блок:\n"
+              "### Имя · время (например «сегодня 14:20» или «вчера 09:05»)\n"
+              "> самая важная фраза из его сообщения или суть (одна цитата, до 140 символов)\n"
+              "Одна короткая строка: что просит или что нужно сделать; если последнее сообщение в чате от него — "
+              "добавь в конце «· ждёт ответа».\n"
+              "- Людей сортируй по свежести сообщений, между блоками пустая строка.\n"
+              "- Никаких подсказок и вопросов в конце.\n"
+              "- Если подходящих сообщений нет или журнал пуст — одна короткая фраза "
+              "(и упомяни /business, если бот не подключён)."),
     "tr": ("🌍", "Перевод", "Ты переводчик. Переводи точно и естественно; если язык не указан — RU<->EN. Только перевод, без комментариев."),
 }
 # Премиум-эмодзи для кнопок и меню (набор владельца). Если Telegram их не примет — бот сам вернётся к обычным.
@@ -126,18 +126,12 @@ def _btn(text, data, emoji, icon_id, icons, selected=False):
 
 
 def actions(icons: bool, inbox: bool = False) -> InlineKeyboardMarkup:
-    if inbox:  # под ответом о переписках — быстрые вопросы по журналу
-        rows = [
-            [_btn("Заново", "regen", "🔄", ICON["new"], icons),
-             _btn("Ждут ответа", "iq:wait", "🔔", ICON["inbox"], icons)],
-            [_btn("Сегодня", "iq:today", "📅", ICON["study"], icons),
-             _btn("За неделю", "iq:week", "🗓", ICON["write"], icons)],
-        ]
-        if os.getenv("WEBAPP_URL"):
-            extra = {"icon_custom_emoji_id": EMOJI_IDS.get("spark", ICON["all"])} if icons else {}
-            rows.append([InlineKeyboardButton(text="Открыть журнал", web_app=WebAppInfo(url=os.environ["WEBAPP_URL"]),
-                                              **extra)])
-        return InlineKeyboardMarkup(inline_keyboard=rows)
+    if inbox:  # под ответом о переписках — одна компактная строка кнопок
+        return InlineKeyboardMarkup(inline_keyboard=[[
+            _btn("Заново", "regen", "🔄", ICON["new"], icons),
+            _btn("Ждут ответа", "iq:wait", "🔔", ICON["inbox"], icons),
+            _btn("Сегодня", "iq:today", "📅", ICON["study"], icons),
+        ]])
     return InlineKeyboardMarkup(inline_keyboard=[[
         _btn("Заново", "regen", "🔄", ICON["new"], icons),
         _btn("Короче", "short", "✂️", ICON["write"], icons),
@@ -157,11 +151,6 @@ def menu(c: Chat, icons: bool = True) -> InlineKeyboardMarkup:
             row = []
     if row:
         rows.append(row)
-    if c.mode == "inbox":  # быстрые вопросы по журналу прямо из меню
-        rows.append([
-            _btn("Ждут ответа", "iq:wait", "🔔", ICON["inbox"], icons),
-            _btn("Сегодня", "iq:today", "📅", ICON["study"], icons),
-        ])
     rows.append([_btn(f"Глубокое мышление: {'вкл' if c.think else 'выкл'}", "think", "🧠", ICON["deep"], icons, c.think)])
     rows.append([_btn("Новый диалог", "reset", "🗑", ICON["new"], icons)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
@@ -171,8 +160,8 @@ def menu_text(c: Chat, icons: bool = True) -> str:
     e, title, _ = MODES[c.mode]
     mode = f'<tg-emoji emoji-id="{ICON[c.mode]}">{e}</tg-emoji> {title}' if icons else f"{e} {title}"
     if c.mode == "inbox":
-        tip = ("Режим: {mode}\nСпрашивай: «кто мне писал сегодня?», «кому я не ответил?», «что просил Иван?» — "
-               "или нажми кнопку ниже.").format(mode=mode)
+        tip = ("Режим: {mode}\nСпрашивай: «кто мне писал сегодня?», «кому я не ответил?», «что просил Иван?»."
+               ).format(mode=mode)
     else:
         tip = ("Режим: {mode}\nГлубокое мышление — для сложных задач: логика, математика, "
                "разбор кода. Отвечает дольше, но точнее.").format(mode=mode)
@@ -272,7 +261,7 @@ async def ask(c: Chat, msg: Message, last=None, model=None, edit_target=None):
         inbox = bool(INBOX_RE.search(last_q))
     system = f"{MODES['inbox'][2] if inbox else MODES[c.mode][2]} {BASE}"
     if inbox:
-        system += ("\n\nВ этом режиме шаблон оформления выше важнее ограничения на количество маркеров [[...]]. "
+        system += ("\n\nВ этом режиме следуй шаблону оформления выше: без эмодзи и маркеров [[...]]. "
                    "Не пересказывай служебные пометки журнала без нужды.")
         system += "\n\n=== ЖУРНАЛ ===\n" + (JOURNAL(msg.chat.id, question=last_q) if JOURNAL else "Журнал недоступен.")
     messages = [{"role": "system", "content": system}, *history]
@@ -413,6 +402,24 @@ async def respond(msg: Message, user_text: str, last=None, model=None, append: b
     for i, part in enumerate(parts):
         edit = placeholder is not None and i == 0
         is_last = i == len(parts) - 1 and with_actions
+        if inbox_answer:  # ответы по журналу — красивой Rich-карточкой (sendRichMessage)
+            rich = InputRichMessage(html=rich_html(part))
+            for icons in (True, False):
+                try:
+                    kw = {"reply_markup": actions(icons, True)} if is_last else {}
+                    if edit:
+                        await placeholder.edit_text(rich_message=rich, **kw)
+                    else:
+                        await msg.answer_rich(rich, **kw)
+                    break
+                except Exception as e:
+                    if "not modified" in str(e):
+                        break
+                    log.warning("Rich-сообщение (icons=%s) не отправилось: %s", icons, e)
+            else:  # Rich API недоступен — шлём как обычный HTML-ответ
+                rich = None
+            if rich is not None:
+                continue
         # каскад: HTML+премиум-иконки -> HTML+обычные эмодзи -> простой текст
         for html_mode, icons in ((True, True), (True, False), (False, False)):
             try:
